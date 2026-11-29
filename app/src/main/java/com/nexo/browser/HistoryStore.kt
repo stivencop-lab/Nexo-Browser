@@ -21,8 +21,8 @@ object HistoryStore {
         Thread(task, "NexoHistory").apply { isDaemon = true }
     }
 
-    /** Contexto con una escritura pendiente (null: el disco ya tiene la caché). Protegido por `this`. */
-    private var pendingWrite: Context? = null
+    /** Preferencias con una escritura pendiente (null: el disco ya tiene la caché). Protegido por `this`. */
+    private var pendingWrite: android.content.SharedPreferences? = null
 
     /** Copia en memoria: la página de inicio y cada carga no vuelven a leer el JSON. */
     @Volatile private var cache: List<HistoryEntry>? = null
@@ -154,16 +154,16 @@ object HistoryStore {
     private fun save(context: Context, items: List<HistoryEntry>) {
         cache = items; version++
         val first = pendingWrite == null
-        pendingWrite = context.applicationContext
+        pendingWrite = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
         if (first) io.schedule(::writePending, WRITE_DELAY_MS, java.util.concurrent.TimeUnit.MILLISECONDS)
     }
 
     /** Hilo de historial: escribe la caché actual si queda algo pendiente. */
     private fun writePending() {
-        val (context, items) = synchronized(this) {
-            val context = pendingWrite ?: return
+        val (prefs, items) = synchronized(this) {
+            val prefs = pendingWrite ?: return
             pendingWrite = null
-            context to (cache ?: return)
+            prefs to (cache ?: return)
         }
         val arr = JSONArray()
         items.forEach {
@@ -177,8 +177,7 @@ object HistoryStore {
         synchronized(this) {
             // Un borrado o una sustitución completa posterior ya escribió su propia versión.
             if (pendingWrite != null || cache !== items) return
-            context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
-                .edit().putString(KEY, arr.toString()).commit()
+            prefs.edit().putString(KEY, arr.toString()).commit()
         }
     }
 }
