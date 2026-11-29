@@ -31,6 +31,7 @@ Guías de uso, arquitectura y desarrollo. Para instalar Nexo, empieza por el [RE
 | [Compilar y probar con Cefrium](CEFrium-CI-SETUP.md) | Entorno local y CI del motor. |
 | [Cefrium 0.22.0: migración y límites](CEFRIUM-0.22-MIGRACION-Y-LIMITES.md) | Qué ofrece el SDK actual y qué queda fuera. |
 | [Migración a Chromium nativo](CHROMIUM-NATIVE-MIGRATION.md) | Estado de la arquitectura sobre Cefrium. |
+| [Nexo Toolkit: viabilidad y plan](NEXO-TOOLKIT-PLAN.md) | Análisis de las siete herramientas propuestas (Scanner, Link Intelligence, Upload Shield…), riesgos y orden de implementación. |
 
 ## Historial
 
