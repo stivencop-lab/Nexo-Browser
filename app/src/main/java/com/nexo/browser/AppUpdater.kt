@@ -38,7 +38,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  *   del APK antes de abrir el instalador del sistema.
  */
 object AppUpdater {
-    const val API_LATEST_URL = "https://api.github.com/repos/stivencop414-bot/NavegadorGecko/releases/latest"
+    const val API_LATEST_URL = "https://api.github.com/repos/stivencop-lab/Nexo-Browser/releases/latest"
     const val RELEASES_PAGE_URL = LegacyImport.RELEASES_URL
     /** Huella SHA-256 oficial del certificado de firma de Nexo (config/android-signing-certificate.sha256). */
     const val EXPECTED_SIGNING_SHA256 = "a5b4232cb08151a114269947d487bf8e15b4b7a62eb76eb8fb0795752ff1694f"

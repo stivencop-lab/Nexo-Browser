@@ -492,6 +492,8 @@ jobs:
           body: |
             Nexo Browser v${{ steps.version.outputs.version_name }}
 
+            Novedades: https://github.com/${{ github.repository }}/blob/${{ github.sha }}/CHANGELOG.md
+
             - Build generado exclusivamente desde source ya versionado.
             - APKs firmados con la clave Android persistente del proyecto.
             - SHA-256 incluido en SHA256SUMS.txt.
