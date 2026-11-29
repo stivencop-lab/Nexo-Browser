@@ -95,7 +95,7 @@ object PhantomShield {
     private val persistScheduled = AtomicBoolean()
     private val tabs = CopyOnWriteArrayList<WeakReference<ShieldTab>>()
     private val http by lazy {
-        OkHttpClient.Builder()
+        com.nexo.browser.NexoHttp.newBuilder()
             .dns(com.nexo.browser.NativeImagePolicy.publicDns(okhttp3.Dns.SYSTEM))
             .cookieJar(okhttp3.CookieJar.NO_COOKIES)
             .authenticator(okhttp3.Authenticator.NONE)

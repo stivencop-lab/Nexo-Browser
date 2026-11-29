@@ -46,6 +46,33 @@ data class DownloadEntry(
     val timestamp: Long
 )
 
+/** Lectura del registro de descargas (sin dependencias de Android, probada en JVM). */
+internal object DownloadRecords {
+    /**
+     * Una entrada dañada se omite: antes vaciaba la lista entera y la siguiente
+     * descarga sobrescribía todos los registros con uno solo.
+     */
+    fun parse(raw: String): List<DownloadEntry> {
+        val arr = runCatching { JSONArray(raw) }.getOrNull() ?: return emptyList()
+        return buildList {
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                add(
+                    DownloadEntry(
+                        o.optString("id"),
+                        o.optString("fileName"),
+                        o.optString("filePath"),
+                        o.optString("sourceUrl"),
+                        o.optString("mimeType"),
+                        o.optLong("size"),
+                        o.optLong("timestamp")
+                    )
+                )
+            }
+        }
+    }
+}
+
 /** Descarga en curso: progreso para la pantalla Descargas y la notificación. */
 class ActiveDownload internal constructor(
     val id: String, val fileName: String, val total: Long, internal val privateScope: String? = null
@@ -112,23 +139,79 @@ object DownloadStore {
     private val channelReady = AtomicBoolean(false)
     private var appContext: Context? = null
     private const val PART_PREFIX = ".nexo-incomplete-"
+    private const val PRIVATE_DIR = ".private"
     private val processPrefix = PART_PREFIX + UUID.randomUUID() + "-"
     private val privateLists = mutableMapOf<String, MutableList<DownloadEntry>>()
+
+    /** Cambia con cada modificación de una lista: la pantalla Descargas solo vuelve a leer entonces. */
+    @Volatile var revision = 0L
+        private set
 
     @Synchronized
     private fun privateList(scope: String?): MutableList<DownloadEntry>? =
         scope?.let { privateLists.getOrPut(it) { mutableListOf() } }
 
+    /** Archivos de un ámbito privado que se cerró y descargas suyas que se cancelaron. */
+    class ClosedPrivateScope(val files: List<DownloadEntry>, val cancelled: Int)
+
+    /**
+     * La última pestaña de un ámbito privado se cerró: su lista deja de existir y sus
+     * descargas en curso se cancelan. Devuelve los archivos ya descargados para que el
+     * usuario decida si los guarda en Descargas o los borra ([keepPrivateFiles] /
+     * [discardPrivateFiles]); antes quedaban en el disco sin aparecer en ninguna lista.
+     */
     @Synchronized
-    internal fun closePrivateScope(scope: String) {
-        privateLists.remove(scope)?.clear()
+    internal fun closePrivateScope(scope: String): ClosedPrivateScope {
+        val files = privateLists.remove(scope)?.let { list -> list.toList().also { list.clear() } }.orEmpty()
+        revision++
+        val active = running.values.filter { it.privateScope == scope }
+        active.forEach { cancel(it.id) }
+        return ClosedPrivateScope(files, active.size)
     }
 
+    /** false si el ámbito ya se cerró: el archivo no debe quedar huérfano en el disco. */
     @Synchronized
-    private fun rememberPrivate(scope: String, list: MutableList<DownloadEntry>, entry: DownloadEntry) {
-        if (privateLists[scope] !== list) return
+    private fun rememberPrivate(scope: String, list: MutableList<DownloadEntry>, entry: DownloadEntry): Boolean {
+        if (privateLists[scope] !== list) return false
         list.add(0, entry)
+        revision++
         if (list.size > MAX_ENTRIES) list.removeAt(list.lastIndex)
+        return true
+    }
+
+    /** Pasa archivos de un ámbito privado cerrado a Descargas (carpeta y lista normales). */
+    fun keepPrivateFiles(context: Context, files: List<DownloadEntry>, callback: (Int) -> Unit) {
+        val app = context.applicationContext
+        io.execute {
+            val privateRoot = privateFolder(app).canonicalFile
+            val publicRoot = downloadsFolder(app)
+            var kept = 0
+            files.forEach { entry ->
+                runCatching {
+                    val source = File(entry.filePath).canonicalFile
+                    if (!isChildOf(privateRoot, source) || !source.isFile) return@runCatching
+                    val target = publishFile(source, entry.fileName, publicRoot)
+                    add(app, entry.copy(id = UUID.randomUUID().toString(), fileName = target.name,
+                        filePath = target.absolutePath, size = target.length()))
+                    kept++
+                }
+            }
+            main.post { callback(kept) }
+        }
+    }
+
+    /** Borra del disco los archivos de un ámbito privado cerrado. */
+    fun discardPrivateFiles(context: Context, files: List<DownloadEntry>) {
+        val app = context.applicationContext
+        io.execute {
+            val privateRoot = privateFolder(app).canonicalFile
+            files.forEach { entry ->
+                runCatching {
+                    val file = File(entry.filePath).canonicalFile
+                    if (isChildOf(privateRoot, file)) file.delete()
+                }
+            }
+        }
     }
 
     // ---------------------------------------------------------------
@@ -148,6 +231,11 @@ object DownloadStore {
             downloadsFolder(app).listFiles()?.forEach { file ->
                 if (file.name.startsWith(PART_PREFIX) && !file.name.startsWith(processPrefix) &&
                     file.name.endsWith(".part")) file.delete()
+            }
+            // Las listas privadas viven solo en memoria: lo que quede de un proceso anterior
+            // ya no aparece en ninguna lista, así que no debe ocupar espacio para siempre.
+            if (synchronized(this) { privateLists.isEmpty() }) {
+                runCatching { File(downloadsFolder(app), PRIVATE_DIR).deleteRecursively() }
             }
         }
     }
@@ -300,7 +388,7 @@ object DownloadStore {
         io.execute {
             var file: File? = null
             try {
-                val partial = createPartial(downloadsFolder(app))
+                val partial = createPartial(folderFor(app, scope))
                 file = partial
                 partial.outputStream().buffered().use {
                     check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) { "La captura no se pudo codificar" }
@@ -333,7 +421,7 @@ object DownloadStore {
         io.execute {
             var file: File? = null
             runCatching {
-                val folder = downloadsFolder(app)
+                val folder = folderFor(app, scope)
                 input.use { stream ->
                     val partial = createPartial(folder)
                     file = partial
@@ -375,7 +463,7 @@ object DownloadStore {
                 .ifBlank { "application/octet-stream" }
 
             val requested = resolveFileName(response.uri, header(headers, "Content-Disposition"))
-            val folder = downloadsFolder(app)
+            val folder = folderFor(app, scope)
             val declared = header(headers, "Content-Length")?.trim()?.toLongOrNull()?.takeIf { it >= 0 } ?: -1L
             // Con compresión de transporte el tamaño declarado no es el del archivo.
             val encoding = header(headers, "Content-Encoding")?.trim()?.lowercase()
@@ -753,26 +841,7 @@ object DownloadStore {
         if (scope != null) return privateLists[scope]?.toList().orEmpty()
         val raw = context.getSharedPreferences(PREF, Context.MODE_PRIVATE)
             .getString(KEY, "[]") ?: "[]"
-
-        return runCatching {
-            val arr = JSONArray(raw)
-            buildList {
-                for (i in 0 until arr.length()) {
-                    val o = arr.getJSONObject(i)
-                    add(
-                        DownloadEntry(
-                            o.optString("id"),
-                            o.optString("fileName"),
-                            o.optString("filePath"),
-                            o.optString("sourceUrl"),
-                            o.optString("mimeType"),
-                            o.optLong("size"),
-                            o.optLong("timestamp")
-                        )
-                    )
-                }
-            }
-        }.getOrDefault(emptyList())
+        return DownloadRecords.parse(raw)
     }
 
     /** Devuelve el archivo solo si sigue dentro de la carpeta de descargas. */
@@ -792,16 +861,24 @@ object DownloadStore {
 
         items.remove(item)
         if (scope == null) save(context, items) else privateLists[scope]?.remove(item)
+        revision++
     }
 
     @Synchronized
     fun clearList(context: Context, scope: String? = null) {
         if (scope != null) {
-            privateLists[scope]?.clear()
+            // Los archivos privados solo se alcanzan desde esta lista: vaciarla los borra.
+            privateLists[scope]?.let { list ->
+                val files = list.toList()
+                list.clear()
+                discardPrivateFiles(context, files)
+            }
+            revision++
             return
         }
         context.getSharedPreferences(PREF, Context.MODE_PRIVATE)
             .edit().putString(KEY, "[]").apply()
+        revision++
     }
 
     private fun record(
@@ -812,7 +889,10 @@ object DownloadStore {
             if (scope == null) redactSourceUrl(url) else "", mime, target.length(), System.currentTimeMillis()
         )
         if (scope == null) add(app, entry)
-        else if (privateEntries != null) rememberPrivate(scope, privateEntries, entry)
+        else if (privateEntries == null || !rememberPrivate(scope, privateEntries, entry)) {
+            // El ámbito privado se cerró mientras terminaba: no dejar el archivo huérfano.
+            runCatching { target.delete() }
+        }
     }
 
     @Synchronized
@@ -838,7 +918,15 @@ object DownloadStore {
 
         context.getSharedPreferences(PREF, Context.MODE_PRIVATE)
             .edit().putString(KEY, arr.toString()).apply()
+        revision++
     }
+
+    /** Descargas privadas: subcarpeta propia, se limpia al cerrar el ámbito o al arrancar. */
+    private fun privateFolder(context: Context): File =
+        File(downloadsFolder(context), PRIVATE_DIR).apply { mkdirs() }
+
+    private fun folderFor(context: Context, scope: String?): File =
+        if (scope == null) downloadsFolder(context) else privateFolder(context)
 
     private fun downloadsFolder(context: Context): File {
         val folder = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
@@ -860,8 +948,8 @@ object DownloadStore {
 
     private fun createPartial(folder: File): File = File.createTempFile(processPrefix, ".part", folder)
 
-    private fun publishFile(partial: File, requested: String): File {
-        val root = requireNotNull(partial.parentFile).canonicalFile
+    private fun publishFile(partial: File, requested: String, destination: File? = null): File {
+        val root = (destination ?: requireNotNull(partial.parentFile)).canonicalFile
         val safeRequested = FileNames.sanitize(requested).let { name ->
             if (name.startsWith(PART_PREFIX)) "archivo-$name" else name
         }

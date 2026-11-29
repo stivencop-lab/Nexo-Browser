@@ -31,6 +31,10 @@ object UrlSafety {
             "password|passwd|pwd|signature|sig|x-amz-[a-z0-9-]+)$"
     )
 
+    // Se consultan en cada tecla de la barra de direcciones: compiladas una sola vez.
+    private val ipLikePrefix = Regex("^\\d{1,3}(\\.\\d{1,3}){1,3}")
+    private val secretAssignment = Regex("(?i)\\b(password|passwd|token|api[_-]?key|secret)\\s*[=:]")
+
     fun scheme(url: String): String? {
         val cleaned = url
             .filterNot { it == '\t' || it == '\n' || it == '\r' }
@@ -52,6 +56,21 @@ object UrlSafety {
         val userInfo = uri.rawUserInfo?.let { "$it@" }.orEmpty()
         val fragment = uri.rawFragment?.let { "#$it" }.orEmpty()
         return "$scheme://$userInfo$host$path$query$fragment"
+    }
+
+    /**
+     * Solo HTTPS no fuerza https:// en la red local: loopback (127.0.0.0/8, ::1), redes privadas,
+     * enlace-local, CGNAT (100.64.0.0/10), IPv6 locales, `*.localhost`, `.local`, `.lan`,
+     * `.internal`, `.home.arpa` y nombres de una sola etiqueta (`router`, `nas`), que no tienen
+     * certificado público. Antes solo se reconocían localhost, 127.0.0.1, ::1, 10.x, 172.16-31.x
+     * y 192.168.x, y se rompían routers, NAS y servidores de desarrollo.
+     */
+    fun isHttpsUpgradeExempt(rawHost: String): Boolean {
+        val host = rawHost.trim().lowercase().removePrefix("[").removeSuffix("]").trimEnd('.')
+        if (host.isEmpty()) return false
+        if ('.' !in host && ':' !in host) return true
+        if (host == "home.arpa" || host.endsWith(".home.arpa") || host.endsWith(".localdomain")) return true
+        return com.nexo.browser.ai.NexoAiSecurity.isLocalOrPrivateHost(host)
     }
 
     fun isAppNavigable(url: String): Boolean = scheme(url) in appSchemes
@@ -127,8 +146,8 @@ object UrlSafety {
         val first = text.substringBefore(' ').substringBefore('/').lowercase()
         if (!text.contains(' ') && (first.contains('.') || first.contains(':'))) return true
         if (first == "localhost" || first.endsWith(".local") || first.endsWith(".lan") || first.endsWith(".internal")) return true
-        if (Regex("^\\d{1,3}(\\.\\d{1,3}){1,3}").containsMatchIn(first)) return true
-        if (Regex("(?i)\\b(password|passwd|token|api[_-]?key|secret)\\s*[=:]").containsMatchIn(text)) return true
+        if (ipLikePrefix.containsMatchIn(first)) return true
+        if (secretAssignment.containsMatchIn(text)) return true
         return false
     }
 

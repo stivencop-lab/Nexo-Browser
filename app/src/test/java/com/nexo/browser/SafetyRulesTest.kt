@@ -8,6 +8,17 @@ import org.junit.Test
 
 class UrlSafetyTest {
     @Test
+    fun httpsOnlyLeavesLocalNetworkHostsOnHttp() {
+        listOf(
+            "localhost", "app.localhost", "127.0.0.2", "10.0.0.8", "172.20.1.1", "192.168.1.1",
+            "169.254.10.20", "100.100.1.1", "::1", "[fd00::1]", "fe80::1", "router", "nas",
+            "printer.local", "nas.lan", "svc.internal", "casa.home.arpa", "pc.localdomain"
+        ).forEach { assertTrue(it, UrlSafety.isHttpsUpgradeExempt(it)) }
+        listOf("example.com", "www.google.com", "8.8.8.8", "172.32.0.1", "2001:4860:4860::8888", "")
+            .forEach { assertFalse(it, UrlSafety.isHttpsUpgradeExempt(it)) }
+    }
+
+    @Test
     fun schemeIgnoresWhitespaceAndCase() {
         assertEquals("javascript", UrlSafety.scheme("  JavaScript:alert(1)"))
         assertEquals("javascript", UrlSafety.scheme("java\tscript:alert(1)"))

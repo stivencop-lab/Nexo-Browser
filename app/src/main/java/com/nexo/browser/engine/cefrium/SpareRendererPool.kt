@@ -2,6 +2,7 @@ package com.nexo.browser.engine.cefrium
 
 import android.app.Activity
 import android.app.ActivityManager
+import android.os.Handler
 import android.os.Looper
 import android.os.MessageQueue
 import com.cefrium.Cefrium
@@ -9,8 +10,20 @@ import com.cefrium.CefriumBrowser
 import com.cefrium.CefriumProfile
 import java.lang.ref.WeakReference
 
-/** Pre-creates one unused, normal-profile Cefrium host while the main thread is idle. */
+/**
+ * Pre-creates one unused, normal-profile Cefrium host while the main thread is idle.
+ *
+ * The host survives short pauses (dialogs, permission prompts, split screen) and is released
+ * when Nexo leaves the screen; before, every pause destroyed it and every resume rebuilt it on
+ * the main thread right as the user started interacting again. Warm-up also waits a few seconds
+ * after the page is visible.
+ */
 internal object SpareRendererPool {
+    private const val WARM_DELAY_MS = 3_000L
+    private val main by lazy { Handler(Looper.getMainLooper()) }
+    private val addIdle = Runnable {
+        if (scheduled) Looper.myQueue().addIdleHandler(warm)
+    }
     private var owner = WeakReference<Activity>(null)
     private var spare: CefriumBrowser? = null
     private var scheduled = false
@@ -52,6 +65,7 @@ internal object SpareRendererPool {
     }
 
     fun clear() {
+        main.removeCallbacks(addIdle)
         Looper.myQueue().removeIdleHandler(warm)
         scheduled = false
         val browser = spare
@@ -67,7 +81,7 @@ internal object SpareRendererPool {
     private fun schedule() {
         if (supported && spare == null && !scheduled) {
             scheduled = true
-            Looper.myQueue().addIdleHandler(warm)
+            main.postDelayed(addIdle, WARM_DELAY_MS)
         }
     }
 }

@@ -219,6 +219,7 @@ class MainActivity :
         configureSystemInsets()
         // Historial e índice de sugerencias listos sin leer disco en el hilo principal.
         HistoryStore.prewarm(this)
+        com.nexo.browser.workspace.BookmarkStore.prewarm(this)
         PerfLog.attach(this)
 
         CrashLog.consume(this)?.let { crash ->
@@ -1236,12 +1237,15 @@ class MainActivity :
             Toast.makeText(this, "Abre una página web para guardarla en favoritos", Toast.LENGTH_SHORT).show()
             return
         }
-        val added = com.nexo.browser.workspace.BookmarkStore.toggle(this, tab.title, tab.url)
-        Toast.makeText(
-            this,
-            if (added) "Guardado en favoritos" else "Eliminado de favoritos",
-            Toast.LENGTH_SHORT
-        ).show()
+        // Escritura del archivo fuera del hilo principal.
+        com.nexo.browser.workspace.BookmarkStore.toggleAsync(this, tab.title, tab.url) { added ->
+            if (isFinishing || isDestroyed) return@toggleAsync
+            Toast.makeText(
+                this,
+                if (added) "Guardado en favoritos" else "Eliminado de favoritos",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
     }
 
     /** Añade el sitio actual a los accesos rápidos de la página de inicio. */
@@ -2378,7 +2382,6 @@ class MainActivity :
                 }
             }
             webBackdrop?.setRunning(false)
-            com.nexo.browser.engine.cefrium.SpareRendererPool.stop(this)
         }
         super.onPause()
     }
@@ -2390,6 +2393,8 @@ class MainActivity :
     override fun onStop() {
         if (MigrationMode.enabled(this)) { super.onStop(); return }
         (engineView as? com.nexo.browser.engine.cefrium.CefriumPageView)?.onHostStop()
+        // La reserva sobrevive a pausas breves (diálogos, permisos); fuera de pantalla se libera.
+        com.nexo.browser.engine.cefrium.SpareRendererPool.stop(this)
         // La captura se solicitó en onPause, con la superficie todavía disponible.
         pageView.removeCallbacks(idlePreview)
 
@@ -2400,6 +2405,8 @@ class MainActivity :
             ExtensionManager.sendLifecycle(tab?.session, false)
             wasBackgrounded = true
             TabManager.prepareForBackground()
+            // Las visitas recientes se agrupan en memoria: guardarlas antes de que Android pueda cerrar el proceso.
+            HistoryStore.flushSoon()
 
             /*
              * Si el usuario salió mientras multimedia estaba
@@ -2952,6 +2959,8 @@ class MainActivity :
         val tab = TabManager.activeTab()
 
         if (isInPictureInPictureMode) applyPipCrop() else releaseNativePip()
+        // En la ventana mini no se abren pestañas: la reserva solo ocuparía memoria.
+        if (isInPictureInPictureMode) com.nexo.browser.engine.cefrium.SpareRendererPool.stop(this)
 
         when {
             isInPictureInPictureMode -> {

@@ -59,7 +59,11 @@ object ExternalApps {
     ) {
         val intent = buildIntent(context, url)
         if (intent == null) {
-            TabManager.notifyMessage("Nexo bloqueó un enlace no seguro")
+            // `intent:#Intent;package=…;S.browser_fallback_url=https…;end` sin datos no abre ninguna
+            // app de forma segura, pero su página web alternativa sí se puede cargar (como en Chrome).
+            val fallback = webFallback(url)
+            if (fallback != null) loadFallback(fallback)
+            else TabManager.notifyMessage("Nexo bloqueó un enlace no seguro")
             return
         }
 
@@ -105,6 +109,14 @@ object ExternalApps {
             .setNegativeButton("Cancelar") { _, _ -> fallback?.let(loadFallback) }
             .setPositiveButton("Abrir") { _, _ -> launch() }
             .show()
+    }
+
+    /** `S.browser_fallback_url` de un enlace intent:, solo si es una dirección web. */
+    private fun webFallback(url: String): String? {
+        if (UrlSafety.scheme(url) != "intent" || url.length > 16_384) return null
+        val parsed = runCatching { Intent.parseUri(url, Intent.URI_INTENT_SCHEME) }.getOrNull() ?: return null
+        return runCatching { parsed.getStringExtra(FALLBACK_EXTRA) }.getOrNull()
+            ?.trim()?.takeIf { UrlSafety.isWebUrl(it) }
     }
 
     private fun describe(scheme: String?, targetPackage: String?): String =

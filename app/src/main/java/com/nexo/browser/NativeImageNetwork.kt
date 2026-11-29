@@ -74,7 +74,7 @@ object NativeImageNetwork {
 
     // Dedicated anonymous pool: no cookies, credentials, disk response cache or automatic redirects.
     // Authenticated caption clients keep their own privacy/timeout requirements.
-    internal fun client(dns: Dns = Dns.SYSTEM): OkHttpClient = OkHttpClient.Builder()
+    internal fun client(dns: Dns = Dns.SYSTEM): OkHttpClient = com.nexo.browser.NexoHttp.newBuilder()
         .dns(NativeImagePolicy.publicDns(dns))
         .addInterceptor { chain ->
             val url = NativeImagePolicy.url(chain.request().url.toString())

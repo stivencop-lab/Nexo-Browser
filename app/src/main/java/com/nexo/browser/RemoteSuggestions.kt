@@ -21,7 +21,7 @@ object RemoteSuggestions {
     private const val TTL_MS = 10 * 60_000L
 
     private val client by lazy {
-        OkHttpClient.Builder()
+        com.nexo.browser.NexoHttp.newBuilder()
             .dns(NativeImagePolicy.publicDns(okhttp3.Dns.SYSTEM))
             .cookieJar(okhttp3.CookieJar.NO_COOKIES)
             .authenticator(okhttp3.Authenticator.NONE)

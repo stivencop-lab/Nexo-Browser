@@ -134,7 +134,7 @@ object LiveCaptions {
                 }
             }
         }
-        OkHttpClient.Builder()
+        com.nexo.browser.NexoHttp.newBuilder()
             .dns(dns)
             .cookieJar(okhttp3.CookieJar.NO_COOKIES)
             .authenticator(okhttp3.Authenticator.NONE)

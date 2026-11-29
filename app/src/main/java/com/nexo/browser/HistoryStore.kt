@@ -14,10 +14,15 @@ object HistoryStore {
     private const val FILE = "nexo_history"
     private const val KEY = "entries"
     private const val MAX = 500
+    /** Las visitas seguidas se guardan juntas: una escritura cada ~1,5 s como mucho. */
+    private const val WRITE_DELAY_MS = 1_500L
 
-    private val io = java.util.concurrent.Executors.newSingleThreadExecutor { task ->
+    private val io = java.util.concurrent.Executors.newSingleThreadScheduledExecutor { task ->
         Thread(task, "NexoHistory").apply { isDaemon = true }
     }
+
+    /** Preferencias con una escritura pendiente (null: el disco ya tiene la caché). Protegido por `this`. */
+    private var pendingWrite: android.content.SharedPreferences? = null
 
     /** Copia en memoria: la página de inicio y cada carga no vuelven a leer el JSON. */
     @Volatile private var cache: List<HistoryEntry>? = null
@@ -37,7 +42,11 @@ object HistoryStore {
         return SuggestionIndex(entries).also { index = current to it }
     }
 
-    fun flush() { io.submit {}.get() }
+    /** Espera a que el historial pendiente quede en disco (transferencia de perfil, migración). */
+    fun flush() { io.submit { writePending() }.get() }
+
+    /** Guarda ya lo pendiente sin esperar (al pasar a segundo plano). */
+    fun flushSoon() { io.execute { writePending() } }
 
     /** Lee el historial y prepara el índice de sugerencias fuera del hilo principal (al arrancar). */
     fun prewarm(context: Context) {
@@ -78,26 +87,24 @@ object HistoryStore {
         cache?.let { return it }
         val raw = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
             .getString(KEY, "[]") ?: "[]"
+        return parse(raw).also { cache = it; version++ }
+    }
 
-        return runCatching {
-            val arr = JSONArray(raw)
-            buildList {
-                for (i in 0 until arr.length()) {
-                    val o = arr.getJSONObject(i)
-                    add(
-                        HistoryEntry(
-                            o.optString("url"),
-                            o.optString("title"),
-                            o.optLong("timestamp")
-                        )
-                    )
-                }
+    /**
+     * Lee el JSON guardado. Una entrada dañada se omite: antes vaciaba la lista entera y la
+     * siguiente visita sobrescribía el historial completo con una sola entrada.
+     */
+    internal fun parse(raw: String): List<HistoryEntry> {
+        val arr = runCatching { JSONArray(raw) }.getOrNull() ?: return emptyList()
+        return buildList {
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                add(HistoryEntry(o.optString("url"), o.optString("title"), o.optLong("timestamp")))
             }
-        }.getOrDefault(emptyList())
+        }
             .filter { UrlSafety.isWebUrl(it.url) }
             // Entradas guardadas por versiones anteriores: sin credenciales al leerlas.
             .map { if (UrlSafety.forHistory(it.url) == it.url) it else it.copy(url = UrlSafety.forHistory(it.url)) }
-            .also { cache = it; version++ }
     }
 
     /** Sustituye el historial completo (al traer los datos de la app anterior). */
@@ -139,8 +146,25 @@ object HistoryStore {
         save(context, items)
     }
 
+    /**
+     * Actualiza la copia en memoria y programa la escritura. Antes cada carga de página
+     * reescribía el XML completo con `apply()` y Android esperaba esas escrituras en el hilo
+     * principal al pausar la app; también se serializaba en el hilo principal al borrar una entrada.
+     */
     private fun save(context: Context, items: List<HistoryEntry>) {
         cache = items; version++
+        val first = pendingWrite == null
+        pendingWrite = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+        if (first) io.schedule(::writePending, WRITE_DELAY_MS, java.util.concurrent.TimeUnit.MILLISECONDS)
+    }
+
+    /** Hilo de historial: escribe la caché actual si queda algo pendiente. */
+    private fun writePending() {
+        val (prefs, items) = synchronized(this) {
+            val prefs = pendingWrite ?: return
+            pendingWrite = null
+            prefs to (cache ?: return)
+        }
         val arr = JSONArray()
         items.forEach {
             arr.put(JSONObject().apply {
@@ -149,7 +173,11 @@ object HistoryStore {
                 put("timestamp", it.timestamp)
             })
         }
-        context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
-            .edit().putString(KEY, arr.toString()).apply()
+        // Escritura síncrona en este hilo: no deja trabajo pendiente para el hilo principal.
+        synchronized(this) {
+            // Un borrado o una sustitución completa posterior ya escribió su propia versión.
+            if (pendingWrite != null || cache !== items) return
+            prefs.edit().putString(KEY, arr.toString()).commit()
+        }
     }
 }
