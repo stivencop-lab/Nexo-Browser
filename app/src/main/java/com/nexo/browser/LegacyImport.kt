@@ -28,7 +28,7 @@ object LegacyImport {
     const val TARGET_PACKAGE = "com.nexo.browser"
     const val PERMISSION = "com.nexo.browser.permission.TRANSFER_PROFILE"
     private const val AUTHORITY = "$SOURCE_PACKAGE.profile"
-    const val RELEASES_URL = "https://github.com/stivencop414-bot/NavegadorGecko/releases/latest"
+    const val RELEASES_URL = "https://github.com/stivencop-lab/Nexo-Browser/releases/latest"
 
     private const val PREFS = "nexo_legacy_import"
     private const val KEY_STATE = "state" // "", "done", "dismissed"
