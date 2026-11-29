@@ -17,10 +17,15 @@ object CaptionProtocol {
         bytes.take(4) == "OggS".toByteArray().toList())
 
     const val LISTEN_ENDPOINT = "wss://api.deepgram.com/v1/listen"
+    internal const val ENDPOINTING_MS = 300
 
-    /** nova-3 para inglés y el modo multilingüe; nova-2 cubre el resto de idiomas. */
-    fun modelFor(language: String): String =
-        if (language == "multi" || language == "en" || language.startsWith("en-")) "nova-3" else "nova-2"
+    /**
+     * nova-3 para todos los idiomas: según la documentación de Deepgram cubre ya todos los de
+     * nova-2 (español, portugués, francés, alemán…) con mejor precisión. Si Deepgram rechaza un
+     * idioma concreto con HTTP 400 se reintenta una vez con nova-2 ([shouldFallbackToNova2]).
+     */
+    @Suppress("UNUSED_PARAMETER")
+    fun modelFor(language: String): String = "nova-3"
 
     /**
      * Reintentar con nova-2 tras un HTTP 400 solo cuando el idioma es concreto:
@@ -32,8 +37,10 @@ object CaptionProtocol {
     fun listenUrl(language: String, model: String = modelFor(language), separateSpeakers: Boolean = false): String {
         val lang = language.takeIf { it.matches(Regex("[a-z]{2,5}(-[A-Za-z]{2,4})?|multi")) } ?: "multi"
         // Sin smart_format: añade espera a las frases finales; la puntuación basta para subtítulos.
+        // endpointing=300: Deepgram recomienda 300-500 ms cuando se hacen pausas a mitad de frase;
+        // con 250 ms las frases se partían en trozos. El texto provisional sigue apareciendo al momento.
         return "$LISTEN_ENDPOINT?model=$model&language=$lang&punctuate=true" +
-            "&interim_results=true&endpointing=250&utterance_end_ms=1000&vad_events=true" +
+            "&interim_results=true&endpointing=$ENDPOINTING_MS&utterance_end_ms=1000&vad_events=true" +
             if (separateSpeakers) "&diarize_model=latest" else ""
     }
 
@@ -401,50 +408,83 @@ data class CaptionDisplay(
 /**
  * Texto en vivo: últimas frases finalizadas (con su traducción si la hay)
  * más la frase en curso. Se limita a unas dos líneas.
+ *
+ * **Traducción por frases.** Deepgram confirma la voz en fragmentos cortos (a veces de tres o
+ * cuatro palabras, cortados por pausas mínimas). Traducir cada fragmento por separado daba frases
+ * sin sentido, así que los fragmentos se agrupan en frases ([Unit]) que terminan con puntuación
+ * final, una pausa real, un cambio de hablante o un límite de palabras o de tiempo. Mientras la
+ * frase sigue abierta se muestra, como texto pendiente, una traducción provisional de toda la
+ * frase en curso ([draftText]). Nunca se mezclan palabras traducidas y sin traducir en una línea.
  */
 class CaptionText(var maxChars: Int = 150) {
     companion object {
         private const val WORD_PAUSE_SECONDS = 0.65
         private const val ENDPOINT_PAUSE_SECONDS = 0.45
         private const val TIMING_TOLERANCE_SECONDS = 0.02
+        private const val MAX_SEGMENTS = 6
+        private const val MAX_READY = 32
+
+        /** Una frase sin puntuación final se traduce al llegar a estas palabras… */
+        internal const val MAX_UNIT_WORDS = 24
+        /** …o tras este tiempo abierta, para no retrasar la traducción. */
+        internal const val MAX_UNIT_WAIT_MS = 2_500L
+        /** Una pausa breve solo cierra la frase si ya tiene sentido propio. */
+        internal const val MIN_UNIT_WORDS_AT_PAUSE = 4
+
+        private val SENTENCE_END = Regex("""[.!?…。！？]["'»”’)\]]*$""")
+        private val SPACES = Regex("\\s+")
+        private val NOT_WORD = Regex("[^\\p{L}\\p{N}]+")
 
         /** La última voz fue hace más de [delayMs]: el subtítulo ya no debe verse. */
         fun expired(lastVoiceAt: Long, now: Long, delayMs: Long): Boolean = lastVoiceAt > 0L && now - lastVoiceAt > delayMs
     }
 
     /**
-     * Frase terminada. [tail]: parte final del original que la traducción
-     * provisional aún no cubre (la traducción anticipada se hizo con la frase a medias).
+     * Fragmento confirmado. [translated]: traducción de su frase en el primer fragmento de la
+     * frase; los demás fragmentos de la misma frase guardan "" (ya cubiertos por esa traducción).
      */
-    data class Segment(val id: Long, val original: String, var translated: String? = null, var provisional: Boolean = false,
-                       var tail: String = "") {
+    data class Segment(val id: Long, val original: String, var translated: String? = null, var provisional: Boolean = false) {
         internal var speechBreak = SpeechBreak.NONE
+        /** Frase a la que pertenece (id de su primer fragmento); 0 mientras sigue abierta. */
+        internal var unit = 0L
     }
+
+    /** Frase completa lista para traducir. [id] es el de su primer fragmento. */
+    data class Unit(val id: Long, val text: String)
 
     internal enum class SpeechBreak { NONE, PAUSE, SPEAKER }
 
     private data class SpeechPart(val text: String, val speechBreak: SpeechBreak)
 
     private val segments = ArrayDeque<Segment>()
+    /** Fragmentos de la frase que aún no se cerró (pueden haber salido ya de [segments]). */
+    private val open = ArrayList<Segment>()
+    /** Momento (reloj de quien llama) en que se vio abierta la frase en curso; -1 sin frase. */
+    private var openedAt = -1L
+    private val ready = ArrayDeque<Unit>()
     private var interim = ""
     private var timedDraft: CaptionProtocol.Transcript? = null
     private var lastSpeechWord: CaptionProtocol.Word? = null
     private var speechEnded = false
-    // Traducción anticipada del texto provisional (se muestra mientras llega la frase final).
-    private var interimSource = ""
-    private var interimTranslated = ""
+    // Traducción provisional de la frase en curso (fragmentos sin traducir + texto provisional).
+    private var draftSource = ""
+    private var draftTranslated = ""
     private var nextId = 1L
 
-    /** Texto provisional actual (para traducirlo por anticipado). */
+    /** Texto provisional actual de Deepgram. */
     val interimText: String get() = interim
 
-    fun setInterimTranslation(source: String, text: String) {
-        if (!interim.startsWith(source)) return
-        interimSource = source
-        interimTranslated = text
+    /** Frase en curso sin traducir: fragmentos pendientes y texto provisional. Se traduce por anticipado. */
+    val draftText: String get() = draftOf(trailingUntranslated())
+
+    /** Traducción anticipada de [source]; vale mientras la frase en curso siga empezando por ese texto. */
+    fun setDraftTranslation(source: String, text: String) {
+        if (source.isBlank() || text.isBlank() || !covers(draftText, source)) return
+        draftSource = source
+        draftTranslated = text
     }
 
-    /** Devuelve el segmento finalizado nuevo (para traducirlo), si lo hay. */
+    /** Devuelve el fragmento finalizado nuevo, si lo hay (texto del reproductor o pruebas). */
     fun onTranscript(transcript: CaptionProtocol.Transcript): Segment? {
         if (!transcript.isFinal) {
             updateInterim(transcript.text)
@@ -452,13 +492,20 @@ class CaptionText(var maxChars: Int = 150) {
         }
         val segment = transcript.text.takeIf { it.isNotBlank() }?.let { appendSegment(it) }
         updateInterim("")
+        if (segment != null) {
+            group(segment)
+            if (transcript.speechFinal) closeOpen()
+        }
         return segment
     }
 
     /** Los parciales aparecen ya; las pausas y los hablantes se fijan con palabras confirmadas. */
     internal fun onSpeechTranscript(transcript: CaptionProtocol.Transcript): List<Segment> {
         if (transcript.text.isBlank()) {
-            if (transcript.isFinal && transcript.speechFinal && interim.isBlank()) speechEnded = true
+            if (transcript.isFinal && transcript.speechFinal && interim.isBlank()) {
+                speechEnded = true
+                closeOpenAtPause()
+            }
             return emptyList()
         }
         if (!transcript.isFinal) {
@@ -467,15 +514,17 @@ class CaptionText(var maxChars: Int = 150) {
             return emptyList()
         }
         val remaining = remainingDraft(transcript.end)
-        val parts = splitSpeech(transcript)
-        val finalized = parts.mapIndexed { index, part ->
-            appendSegment(part.text, carryDraft = index == 0).also { it.speechBreak = part.speechBreak }
+        val finalized = splitSpeech(transcript).map { part ->
+            appendSegment(part.text).also {
+                it.speechBreak = part.speechBreak
+                group(it)
+            }
         }
         lastSpeechWord = transcript.words.lastOrNull()
         speechEnded = transcript.speechFinal
+        if (speechEnded) closeOpenAtPause()
         timedDraft = remaining
-        updateInterim("")
-        if (remaining != null) updateInterim(remaining.text)
+        updateInterim(remaining?.text.orEmpty())
         return finalized
     }
 
@@ -483,16 +532,57 @@ class CaptionText(var maxChars: Int = 150) {
         val end = lastSpeechWord?.end ?: return
         if (interim.isBlank() && kotlin.math.abs(end - lastWordEnd) <= TIMING_TOLERANCE_SECONDS) {
             speechEnded = true
+            // Un segundo de silencio: la frase terminó aunque sea corta.
+            closeOpen()
         }
     }
 
+    /**
+     * Frases listas para traducir. Una frase abierta más de [MAX_UNIT_WAIT_MS] se cierra aquí
+     * ([now] lo da quien llama: reloj monótono en la app, valores fijos en las pruebas).
+     */
+    fun takeUnits(now: Long): List<Unit> {
+        if (open.isNotEmpty()) {
+            if (openedAt < 0L) openedAt = now
+            else if (now - openedAt >= MAX_UNIT_WAIT_MS) closeOpen()
+        }
+        if (ready.isEmpty()) return emptyList()
+        return ready.toList().also { ready.clear() }
+    }
+
+    /** Momento en que la frase abierta debe cerrarse por tiempo, o null. */
+    fun openUnitDueAt(): Long? = if (open.isNotEmpty() && openedAt >= 0L) openedAt + MAX_UNIT_WAIT_MS else null
+
     private fun updateInterim(text: String) {
         interim = text
-        if (text.isEmpty() || !text.startsWith(interimSource)) {
-            interimSource = ""
-            interimTranslated = ""
-        }
     }
+
+    private fun group(segment: Segment) {
+        if (open.isNotEmpty()) {
+            val speakerChanged = segment.speechBreak == SpeechBreak.SPEAKER
+            val longPause = segment.speechBreak == SpeechBreak.PAUSE && words(open) >= MIN_UNIT_WORDS_AT_PAUSE
+            if (speakerChanged || longPause) closeOpen()
+        }
+        open += segment
+        if (SENTENCE_END.containsMatchIn(segment.original.trim()) || words(open) >= MAX_UNIT_WORDS) closeOpen()
+    }
+
+    private fun closeOpenAtPause() {
+        if (open.isNotEmpty() && words(open) >= MIN_UNIT_WORDS_AT_PAUSE) closeOpen()
+    }
+
+    private fun closeOpen() {
+        if (open.isEmpty()) return
+        val id = open.first().id
+        open.forEach { it.unit = id }
+        ready.addLast(Unit(id, open.joinToString(" ") { it.original }))
+        while (ready.size > MAX_READY) ready.removeFirst()
+        open.clear()
+        openedAt = -1L
+    }
+
+    private fun words(list: List<Segment>): Int =
+        list.sumOf { segment -> segment.original.trim().split(SPACES).count { it.isNotEmpty() } }
 
     private fun splitSpeech(transcript: CaptionProtocol.Transcript): List<SpeechPart> {
         val words = transcript.words
@@ -556,72 +646,97 @@ class CaptionText(var maxChars: Int = 150) {
         }
     }
 
-    private fun appendSegment(original: String, carryDraft: Boolean = true): Segment {
-        // La traducción anticipada del texto provisional pasa a la frase final al instante:
-        // antes se descartaba y la frase salía en el idioma original hasta que respondía el
-        // traductor (el salto "primero en inglés, luego traducido").
-        val carried = if (carryDraft) carry(original) else null
+    private fun appendSegment(original: String): Segment {
         val segment = Segment(nextId++, original)
-        if (carried != null) {
-            segment.translated = carried.first
-            segment.provisional = true
-            segment.tail = carried.second
-        }
         segments.addLast(segment)
-        while (segments.size > 6) segments.removeFirst()
+        while (segments.size > MAX_SEGMENTS) segments.removeFirst()
         return segment
     }
 
-    /** Una traducción provisional (respaldo rápido) nunca sustituye a la definitiva. */
+    /**
+     * Traducción de la frase [id]: el texto completo va en su primer fragmento visible y el resto
+     * de fragmentos de la frase quedan cubiertos. Una provisional nunca sustituye a la definitiva.
+     */
     fun setTranslation(id: Long, text: String, provisional: Boolean = false) {
-        val segment = segments.firstOrNull { it.id == id } ?: return
-        if (provisional && segment.translated != null && !segment.provisional) return
-        segment.translated = text
-        segment.provisional = provisional
-        segment.tail = ""
+        val members = segments.filter { it.unit == id }
+        val lead = members.firstOrNull() ?: return
+        if (provisional && lead.translated != null && !lead.provisional) return
+        members.forEachIndexed { index, segment ->
+            segment.translated = if (index == 0) text else ""
+            segment.provisional = provisional
+        }
     }
 
-    /** true si el segmento [id] ya cuenta con alguna traducción (definitiva o provisional). */
+    /** true si la frase [id] ya cuenta con alguna traducción (definitiva o provisional). */
     fun hasTranslation(id: Long): Boolean =
-        segments.firstOrNull { it.id == id }?.translated?.isNotBlank() == true
+        segments.firstOrNull { it.unit == id }?.translated?.isNotBlank() == true
 
-    private fun normalized(text: String) = text.lowercase().replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
+    private fun normalized(text: String) = text.lowercase().replace(NOT_WORD, " ").trim()
 
-    /**
-     * (traducción, parte del original sin cubrir) si la traducción anticipada
-     * corresponde a la frase final completa o a su comienzo.
-     */
-    private fun carry(final: String): Pair<String, String>? {
-        if (interimTranslated.isBlank() || interimSource.isBlank()) return null
-        val source = normalized(interimSource)
-        val whole = normalized(final)
-        if (source.isEmpty() || whole.isEmpty()) return null
-        if (source == whole) return interimTranslated to ""
-        if (!whole.startsWith("$source ")) return null
-        // Palabras del original que la traducción anticipada aún no incluye.
-        val covered = source.split(' ').size
-        val words = final.trim().split(Regex("\\s+"))
-        return interimTranslated to words.drop(covered).joinToString(" ")
+    /** [draft] empieza por [source] en palabras completas (sin contar puntuación ni mayúsculas). */
+    private fun covers(draft: String, source: String): Boolean {
+        val whole = normalized(draft)
+        val prefix = normalized(source)
+        return prefix.isNotEmpty() && (whole == prefix || whole.startsWith("$prefix "))
+    }
+
+    private fun draftTranslationFor(draft: String): String? =
+        draftTranslated.takeIf { it.isNotBlank() && covers(draft, draftSource) }
+
+    /** Fragmentos posteriores al último traducido: la frase en curso. */
+    private fun trailingUntranslated(): List<Segment> {
+        val last = segments.indexOfLast { it.translated != null }
+        return segments.drop(last + 1)
+    }
+
+    private fun draftOf(trailing: List<Segment>): String = buildString {
+        trailing.forEach { if (isNotEmpty()) append(' '); append(it.original) }
+        if (interim.isNotBlank()) {
+            if (isNotEmpty()) append(' ')
+            append(interim)
+        }
     }
 
     /** Frases visibles, para volver a traducirlas al cambiar de idioma. */
-    fun resetTranslations(): List<Segment> {
-        segments.forEach { it.translated = null; it.provisional = false; it.tail = "" }
-        interimSource = ""
-        interimTranslated = ""
-        return segments.toList()
+    fun resetTranslations(): List<Unit> {
+        segments.forEach { it.translated = null; it.provisional = false }
+        draftSource = ""
+        draftTranslated = ""
+        ready.clear()
+        val units = LinkedHashMap<Long, MutableList<String>>()
+        segments.filter { it.unit != 0L }.forEach { units.getOrPut(it.unit) { mutableListOf() } += it.original }
+        return units.map { (id, parts) -> Unit(id, parts.joinToString(" ")) }
     }
 
-    /** Originales recientes ya traducidos: contexto para el siguiente lote. */
-    fun context(): List<String> = segments.filter { it.translated != null }.map { it.original }.takeLast(4)
+    /** Frases recientes ya traducidas: contexto para el siguiente lote. */
+    fun context(): List<String> {
+        val out = ArrayList<String>()
+        var unit = -1L
+        for (segment in segments) {
+            if (segment.unit == 0L || segment.translated == null) continue
+            if (segment.unit == unit) out[out.lastIndex] = out.last() + " " + segment.original
+            else {
+                out += segment.original
+                unit = segment.unit
+            }
+        }
+        return out.takeLast(4)
+    }
 
     internal fun clearVisible() {
         segments.clear()
+        open.clear()
+        openedAt = -1L
+        ready.clear()
         timedDraft = null
         updateInterim("")
+        draftSource = ""
+        draftTranslated = ""
     }
 
     internal fun resetSpeechClock() {
+        // Conexión nueva: la frase en curso termina aquí y se traduce sola.
+        closeOpen()
         timedDraft = null
         updateInterim("")
         lastSpeechWord = null
@@ -642,37 +757,39 @@ class CaptionText(var maxChars: Int = 150) {
     }
 
     /**
-     * [hideOriginal]: con traducción, el texto en el idioma original no se
-     * muestra mientras llega su traducción (solo lo ya traducido).
+     * [hideOriginal]: con traducción, el texto en el idioma original no se muestra mientras llega
+     * su traducción. La frase en curso se muestra con su traducción provisional cuando existe,
+     * nunca mezclando idiomas en la misma línea.
      */
     fun view(mode: String, translating: Boolean, hideOriginal: Boolean = false): CaptionDisplay {
         val hide = translating && hideOriginal
         val done = StringBuilder()
         val pending = StringBuilder()
         val originals = StringBuilder()
-        var pendingBreak = SpeechBreak.NONE
-        for (segment in segments) {
-            val text = if (translating) segment.translated else segment.original
-            if (text != null) {
-                if (pending.isNotEmpty()) {
-                    done.appendCaption(pending, pendingBreak != SpeechBreak.NONE)
-                    pending.clear()
+        val interimBreak = followsEndpoint(timedDraft?.words?.firstOrNull())
+        if (!translating) {
+            segments.forEach { done.appendSegment(it.original, it.speechBreak) }
+            if (interim.isNotBlank()) pending.appendCaption(interim, interimBreak)
+        } else {
+            val trailing = trailingUntranslated()
+            val settled = segments.size - trailing.size
+            segments.take(settled).forEach { segment ->
+                val text = segment.translated
+                if (text != null) {
+                    if (text.isNotEmpty()) done.appendSegment(text, segment.speechBreak)
+                    originals.appendSegment(segment.original, segment.speechBreak)
+                } else if (!hide) {
+                    // Traducción que llegó fuera de orden (poco habitual): el original en su sitio.
+                    done.appendSegment(segment.original, segment.speechBreak)
                 }
-                done.appendSegment(text, segment.speechBreak)
-                if (translating && segment.tail.isNotEmpty() && !hide) done.appendCaption(segment.tail)
-                if (translating) originals.appendSegment(segment.original, segment.speechBreak)
-            } else if (!hide) {
-                if (pending.isEmpty()) pendingBreak = segment.speechBreak
-                pending.appendSegment(segment.original, segment.speechBreak)
             }
-        }
-        if (interim.isNotBlank()) {
-            if (translating && interimTranslated.isNotBlank() && interim.startsWith(interimSource)) {
-                pending.appendCaption(interimTranslated, followsEndpoint(timedDraft?.words?.firstOrNull()))
-                val tail = interim.substring(interimSource.length).trim()
-                if (tail.isNotEmpty() && !hide) pending.append(' ').append(tail)
+            val draft = draftOf(trailing)
+            val translatedDraft = if (draft.isBlank()) null else draftTranslationFor(draft)
+            if (translatedDraft != null) {
+                pending.append(translatedDraft)
             } else if (!hide) {
-                pending.appendCaption(interim, followsEndpoint(timedDraft?.words?.firstOrNull()))
+                trailing.forEach { pending.appendSegment(it.original, it.speechBreak) }
+                if (interim.isNotBlank()) pending.appendCaption(interim, interimBreak)
             }
         }
         val (primary, rest) = trimStart(done.toString().trim(), pending.toString().trim())

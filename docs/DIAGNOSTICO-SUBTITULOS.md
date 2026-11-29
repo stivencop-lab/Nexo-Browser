@@ -32,6 +32,22 @@ El texto parcial aparece al recibirlo. Si el resultado definitivo solo cubre el 
 
 Con una pista legible, Nexo puede preparar traducciones futuras porque ya dispone del texto con sus tiempos. Con audio en directo, la captura recibe el sonido conforme se reproduce. La red, el reconocimiento y el traductor añaden sus propios tiempos. En una prueba con audio sintético en Chromium de escritorio, la mediana entre fragmentos bajó de 283 a 130 ms. Esa medida cubre la entrega de fragmentos del capturador. [Resultado en la PR #87](https://github.com/stivencop-lab/Nexo-Browser/pull/87)
 
+## Cómo se traduce la voz
+
+Deepgram confirma lo que se dice en fragmentos cortos, a veces de tres o cuatro palabras. Hasta la versión 0.40.3, Nexo traducía cada fragmento por separado y el resultado podía no tener sentido. Ahora traduce **frases completas**. Agrupa los fragmentos hasta que llega uno de estos cortes:
+
+- un punto, signo de interrogación o exclamación final;
+- un cambio de hablante;
+- una pausa, si la frase ya tiene al menos cuatro palabras;
+- un segundo de silencio;
+- 24 palabras o 2,5 segundos sin cerrar la frase, para que la traducción no se retrase.
+
+Mientras la frase sigue en curso, Nexo muestra en gris claro una traducción provisional de la frase entera hecha con Google. Cuando el servicio elegido responde, la sustituye por la definitiva. En una misma línea nunca se mezclan palabras traducidas y sin traducir. Con **Solo traducido** desactivado, el original se ve solo mientras no hay ninguna traducción provisional.
+
+La transcripción usa el modelo **nova-3** de Deepgram en todos los idiomas, también en español, portugués, francés o alemán, que antes usaban nova-2. Si Deepgram rechaza un idioma concreto, Nexo reintenta una vez con nova-2. El corte de frase espera 300 ms de silencio, el rango que Deepgram recomienda cuando se hacen pausas a mitad de frase. El texto provisional sigue apareciendo al momento. [Modelos e idiomas de Deepgram](https://developers.deepgram.com/docs/models-languages-overview) · [Endpointing](https://developers.deepgram.com/docs/endpointing)
+
+La **Detección automática** del idioma funciona, pero si sabes el idioma del vídeo, elegirlo en CC suele mejorar la transcripción.
+
 ## Diagnóstico
 
 | Lo que ves | Qué comprobar |
