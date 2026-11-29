@@ -58,6 +58,21 @@ object UrlSafety {
         return "$scheme://$userInfo$host$path$query$fragment"
     }
 
+    /**
+     * Solo HTTPS no fuerza https:// en la red local: loopback (127.0.0.0/8, ::1), redes privadas,
+     * enlace-local, CGNAT (100.64.0.0/10), IPv6 locales, `*.localhost`, `.local`, `.lan`,
+     * `.internal`, `.home.arpa` y nombres de una sola etiqueta (`router`, `nas`), que no tienen
+     * certificado público. Antes solo se reconocían localhost, 127.0.0.1, ::1, 10.x, 172.16-31.x
+     * y 192.168.x, y se rompían routers, NAS y servidores de desarrollo.
+     */
+    fun isHttpsUpgradeExempt(rawHost: String): Boolean {
+        val host = rawHost.trim().lowercase().removePrefix("[").removeSuffix("]").trimEnd('.')
+        if (host.isEmpty()) return false
+        if ('.' !in host && ':' !in host) return true
+        if (host == "home.arpa" || host.endsWith(".home.arpa") || host.endsWith(".localdomain")) return true
+        return com.nexo.browser.ai.NexoAiSecurity.isLocalOrPrivateHost(host)
+    }
+
     fun isAppNavigable(url: String): Boolean = scheme(url) in appSchemes
 
     fun isExternallyOpenable(url: String): Boolean = scheme(url) in externalSchemes

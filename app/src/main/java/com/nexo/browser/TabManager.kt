@@ -415,9 +415,13 @@ object TabManager {
         val networkProfile: TabNetworkProfile?,
         val index: Int,
         val wasActive: Boolean,
-        val preview: android.graphics.Bitmap?,
+        preview: android.graphics.Bitmap?,
         val closedAt: Long = android.os.SystemClock.elapsedRealtime()
-    )
+    ) {
+        /** Se suelta con presión de memoria: está fuera del presupuesto de la caché de miniaturas. */
+        var preview: android.graphics.Bitmap? = preview
+            internal set
+    }
 
     private val recentlyClosed = java.util.ArrayDeque<ClosedTab>()
     private const val MAX_CLOSED = 10
@@ -1503,6 +1507,10 @@ object TabManager {
     fun onTrimMemory(level: Int) {
         if (!initialized) return
         TabPreviewStore.trimMemory(level)
+        // Hasta 10 miniaturas de pestañas cerradas (para Deshacer) que la caché LRU no controla.
+        if (MemoryPressure.cacheAction(level) == MemoryPressure.CacheAction.CLEAR) {
+            recentlyClosed.forEach { it.preview = null }
+        }
         val critical = level == 15 /* RUNNING_CRITICAL */ || level >= 80 /* COMPLETE */
         if (!critical) return
         val discarded = tabs.filter {

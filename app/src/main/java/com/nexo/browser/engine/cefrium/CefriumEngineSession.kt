@@ -861,19 +861,8 @@ class CefriumEngineSession internal constructor(
     private fun upgrade(url: String): String {
         if (!BrowserPrefs.httpsOnly(appContext) || !url.startsWith("http://", ignoreCase = true)) return url
         val host = runCatching { java.net.URI(url).host?.lowercase()?.trim('[', ']') }.getOrNull().orEmpty()
-        if (isLocalOrPrivateHost(host)) return url
+        if (com.nexo.browser.UrlSafety.isHttpsUpgradeExempt(host)) return url
         return "https://" + url.substring(7)
-    }
-
-    private fun isLocalOrPrivateHost(host: String): Boolean {
-        if (host.isEmpty()) return false
-        if (host == "localhost" || host == "127.0.0.1" || host == "::1" || host.endsWith(".local")) return true
-        if (host.startsWith("10.") || host.startsWith("192.168.")) return true
-        if (host.startsWith("172.")) {
-            val second = host.removePrefix("172.").substringBefore('.').toIntOrNull()
-            if (second != null && second in 16..31) return true
-        }
-        return false
     }
 
     private fun scheduleState() {

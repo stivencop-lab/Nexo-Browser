@@ -46,7 +46,6 @@ env:
   # Cefrium 0.22.0 (Chromium 158) exige JDK 25, compileSdk 37 y AGP 9.4+.
   ANDROID_PLATFORM: "37.2"
   BUILD_TOOLS: "37.0.0"
-  GRADLE_VERSION: "9.8.2"
 
 jobs:
   ci:
