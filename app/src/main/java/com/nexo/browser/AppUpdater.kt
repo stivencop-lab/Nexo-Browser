@@ -86,7 +86,7 @@ object AppUpdater {
     @Volatile private var pendingInstallFile: File? = null
 
     private val http: OkHttpClient by lazy {
-        OkHttpClient.Builder()
+        com.nexo.browser.NexoHttp.newBuilder()
             .dns(NativeImagePolicy.publicDns(okhttp3.Dns.SYSTEM))
             .cookieJar(okhttp3.CookieJar.NO_COOKIES)
             .authenticator(okhttp3.Authenticator.NONE)

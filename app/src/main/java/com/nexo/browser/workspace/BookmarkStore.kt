@@ -34,13 +34,50 @@ object BookmarkStore {
 
     private val lock = Any()
 
+    /**
+     * Última lectura del archivo. La página de inicio, el menú y cada tecla de la barra de
+     * direcciones leían y analizaban el JSON completo (a veces en el hilo principal); ahora solo
+     * se vuelve a leer cuando el archivo cambia.
+     */
+    private class Snapshot(val path: String, val modified: Long, val length: Long, val items: List<Bookmark>)
+    private var snapshot: Snapshot? = null
+
+    private val io by lazy {
+        java.util.concurrent.Executors.newSingleThreadExecutor { task ->
+            Thread(task, "NexoBookmarkStore").apply { isDaemon = true }
+        }
+    }
+    private val main by lazy { android.os.Handler(android.os.Looper.getMainLooper()) }
+
+    /** Lee los favoritos fuera del hilo principal para que Inicio y el menú encuentren la copia en memoria. */
+    fun prewarm(context: Context) {
+        val app = context.applicationContext
+        io.execute { runCatching { list(app) } }
+    }
+
+    /** [toggle] fuera del hilo principal; [onDone] recibe `true` si se añadió, en el hilo principal. */
+    fun toggleAsync(context: Context, title: String, url: String, onDone: (Boolean) -> Unit) {
+        val app = context.applicationContext
+        io.execute {
+            val added = runCatching { toggle(app, title, url) }.getOrNull()
+            if (added != null) main.post { onDone(added) }
+        }
+    }
+
     fun file(context: Context): File =
         File(context.applicationContext.filesDir, FILE_NAME)
 
     fun list(context: Context): List<Bookmark> = list(file(context))
 
     fun list(file: File): List<Bookmark> = synchronized(lock) {
-        if (!file.isFile) return emptyList()
+        if (!file.isFile) {
+            snapshot = null
+            return emptyList()
+        }
+        val path = file.absolutePath
+        val modified = file.lastModified()
+        val length = file.length()
+        snapshot?.takeIf { it.path == path && it.modified == modified && it.length == length }?.let { return it.items }
         val arr = runCatching { JSONArray(file.readText(Charsets.UTF_8)) }.getOrNull() ?: return emptyList()
         val out = ArrayList<Bookmark>(arr.length())
         for (i in 0 until minOf(arr.length(), MAX_BOOKMARKS)) {
@@ -53,7 +90,7 @@ object BookmarkStore {
             val created = o.optLong("createdAtMs", 0L)
             out.add(Bookmark(id, title, url, folder, created))
         }
-        out.sortedByDescending { it.createdAtMs }
+        out.sortedByDescending { it.createdAtMs }.also { snapshot = Snapshot(path, modified, length, it) }
     }
 
     fun folders(file: File): List<String> {
@@ -223,6 +260,11 @@ object BookmarkStore {
         appendLine("</DL><p>")
     }
 
+    // Se aplican a cada favorito al leer el archivo y en cada búsqueda: compiladas una vez.
+    private val CONTROL_RE = Regex("[\\u0000-\\u001F\\u007F]")
+    private val SPACES_RE = Regex("\\s+")
+    private val MARKS_RE = Regex("\\p{Mn}+")
+
     private val HTML_TOKEN_RE = Regex(
         """<H3\b[^>]*>(.*?)</H3>|</DL>|<A\b([^>]*)>(.*?)</A>""",
         setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
@@ -270,6 +312,8 @@ object BookmarkStore {
     }
 
     private fun persist(file: File, items: List<Bookmark>) {
+        // La próxima lectura vuelve al disco (lastModified puede tener resolución de 1 s).
+        synchronized(lock) { snapshot = null }
         file.parentFile?.mkdirs()
         val arr = JSONArray()
         items.forEach { bm ->
@@ -291,8 +335,8 @@ object BookmarkStore {
 
     private fun sanitize(raw: String?, maxLen: Int): String =
         raw.orEmpty()
-            .replace(Regex("[\\u0000-\\u001F\\u007F]"), " ")
-            .replace(Regex("\\s+"), " ")
+            .replace(CONTROL_RE, " ")
+            .replace(SPACES_RE, " ")
             .trim()
             .take(maxLen)
 
@@ -301,7 +345,7 @@ object BookmarkStore {
 
     private fun normalizeSearch(value: String): String =
         Normalizer.normalize(value.lowercase(Locale.ROOT), Normalizer.Form.NFD)
-            .replace(Regex("\\p{Mn}+"), "")
+            .replace(MARKS_RE, "")
 
     private fun escapeHtml(text: String): String = text
         .replace("&", "&amp;")

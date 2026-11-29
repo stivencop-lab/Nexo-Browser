@@ -496,7 +496,7 @@ object TabManager {
         removed.burnerId?.let { id ->
             if (tabs.none { it.burnerId == id }) {
                 SitePermissionStore.clear(id)
-                DownloadStore.closePrivateScope(id)
+                PrivateDownloadsPrompt.offer(requireContext(), DownloadStore.closePrivateScope(id))
                 Engines.current.clearContextData(requireContext(), id)
                 BurnerMailbox.close(id)
             }
@@ -506,7 +506,7 @@ object TabManager {
         if (removed.isPrivate && removed.burnerId == null && tabs.none { it.isPrivate && it.burnerId == null }) {
             SitePermissionStore.scope(removed)?.let {
                 SitePermissionStore.clear(it)
-                DownloadStore.closePrivateScope(it)
+                PrivateDownloadsPrompt.offer(requireContext(), DownloadStore.closePrivateScope(it))
             }
             Engines.current.onPrivateSessionEnded(requireContext())
         }
@@ -992,16 +992,19 @@ object TabManager {
                 if (SuggestionIndex.hostOf(tab.url) != SuggestionIndex.hostOf(url)) {
                     mainHandler.post { ExtensionManager.sendBrowserState(AppContext.get()) }
                 }
-                val pathChanged = tab.url.substringBefore('#') != url.substringBefore('#')
+                val pathChanged = TabNavigation.changesDocument(tab.url, url)
+                // El historial guardado describe la dirección anterior: se vuelve a emitir enseguida.
+                tab.sessionState = null
                 if (pathChanged) {
                     if (LiveCaptions.pageSuspended(session)) LiveCaptions.stop(session)
                     else PlaybackAudioCapture.cancel(session)
+                    tab.navigationEpoch++
+                    // Los permisos pedidos por la página anterior ya no valen.
+                    tab.session?.let { SitePermissionPrompts.cancelFor(it) }
+                    windowPrompt?.dismiss()
                 }
-                tab.sessionState = null
-                tab.navigationEpoch++
-                // Los permisos pedidos por la página anterior ya no valen.
-                tab.session?.let { SitePermissionPrompts.cancelFor(it) }
-                windowPrompt?.dismiss()
+                // Solo cambió el ancla (#…): mismo documento. Buscar en la página, los permisos
+                // pendientes y la confirmación de ventana nueva siguen siendo de esta página.
                 tab.url = url
                 if (pathChanged) {
                     com.nexo.browser.shield.MalwareScan.onLocationChanged(requireContext(), tab, url)
@@ -1296,7 +1299,11 @@ object TabManager {
 
     private fun isBusyForFreeze(tab: BrowserTab): Boolean =
         tab.isLoading || BrowserMediaController.shouldKeepAlive(tab.id, 8_000L) ||
-            tab.session?.let { LiveCaptions.usingDeviceAudio(it) } == true
+            tab.session?.let { LiveCaptions.usingDeviceAudio(it) } == true || downloading(tab)
+
+    /** Cerrar la sesión de una pestaña que descarga con Chromium perdería el archivo. */
+    private fun downloading(tab: BrowserTab): Boolean =
+        (tab.session as? com.nexo.browser.engine.cefrium.CefriumEngineSession)?.hasActiveDownloads() == true
 
     private fun freezeIdleTabs(now: Long): Long? {
         var discarded = false
@@ -1333,7 +1340,7 @@ object TabManager {
         val background = tabs
             .filter {
                 it.id != activeId && it.session != null &&
-                    !BrowserMediaController.isPlaying(it.id) &&
+                    !BrowserMediaController.isPlaying(it.id) && !downloading(it) &&
                     (!it.isPrivate || tabs.count { other -> other.isPrivate && other.session != null } > PRIVATE_LIVE_LIMIT)
             }
             .sortedByDescending { it.lastUsed }
@@ -1500,7 +1507,7 @@ object TabManager {
         if (!critical) return
         val discarded = tabs.filter {
             it.id != activeId && it.session != null && !it.isPrivate &&
-                !BrowserMediaController.isPlaying(it.id)
+                !BrowserMediaController.isPlaying(it.id) && !downloading(it)
         }.sortedByDescending { it.lastUsed }.drop(2).count(::discardSession)
         if (discarded > 0) persist()
     }

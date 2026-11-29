@@ -20,7 +20,7 @@ import java.util.concurrent.TimeUnit
 internal object CefriumDownloads {
     private const val MAX_REDIRECTS = 5
 
-    private val client = OkHttpClient.Builder()
+    private val client = com.nexo.browser.NexoHttp.newBuilder()
         .cookieJar(okhttp3.CookieJar.NO_COOKIES)
         .authenticator(okhttp3.Authenticator.NONE)
         .proxyAuthenticator(okhttp3.Authenticator.NONE)

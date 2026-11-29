@@ -50,8 +50,8 @@ class LegacyProfileProvider : ContentProvider() {
         // Las claves se descifran aquí con el Keystore de este paquete; el destino las cifra con el suyo.
         val secrets = TransferSchema.secretNames.associateWith { SecretStore.get(context, it) }
         val payload = LegacyMerge.build(settings, history, quick.getString("custom", "[]"), quick.getStringSet("hidden", emptySet()), tabs, secrets).toString()
-        // Límite de Binder (~1 MB): mejor un error claro que un fallo a medias.
-        require(payload.length <= 900_000) { "Demasiados datos para pasarlos automáticamente; usa la copia cifrada de Ajustes." }
+        // Límite de Binder (~1 MB por transacción): mejor un error claro que un fallo a medias.
+        require(fitsBinder(payload)) { "Demasiados datos para pasarlos automáticamente; usa la copia cifrada de Ajustes." }
         return payload
     }
 
@@ -64,5 +64,14 @@ class LegacyProfileProvider : ContentProvider() {
     companion object {
         const val METHOD_EXPORT = "export_native_v1"
         const val KEY_PAYLOAD = "payload"
+
+        /**
+         * Un String viaja por Binder en UTF-16 (2 bytes por carácter): 900 000 caracteres eran
+         * ~1,8 MB y superaban el búfer de ~1 MB, que fallaba con TransactionTooLargeException.
+         * Se deja margen para el resto del Bundle y la cabecera de la transacción.
+         */
+        internal const val MAX_BINDER_PAYLOAD_BYTES = 800_000
+
+        internal fun fitsBinder(payload: String): Boolean = payload.length * 2L <= MAX_BINDER_PAYLOAD_BYTES
     }
 }

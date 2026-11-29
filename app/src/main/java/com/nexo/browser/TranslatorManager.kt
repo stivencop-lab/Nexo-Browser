@@ -65,7 +65,7 @@ object TranslatorManager {
         }
     }
     private val http by lazy {
-        OkHttpClient.Builder()
+        com.nexo.browser.NexoHttp.newBuilder()
             .dns(translatorDns)
             .followRedirects(false)
             .followSslRedirects(false)

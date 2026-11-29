@@ -99,7 +99,7 @@ object NexoAiClient {
     }
 
     private val sharedHttpClient: OkHttpClient by lazy {
-        OkHttpClient.Builder()
+        com.nexo.browser.NexoHttp.newBuilder()
             .followRedirects(false)
             .followSslRedirects(false)
             .connectTimeout(20L, TimeUnit.SECONDS)

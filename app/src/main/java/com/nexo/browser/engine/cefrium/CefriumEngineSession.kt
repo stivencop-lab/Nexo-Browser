@@ -732,7 +732,9 @@ class CefriumEngineSession internal constructor(
 
     override fun saveAsPdf(onResult: (InputStream?, Throwable?) -> Unit) {
         val target = liveBrowser() ?: return onResult(null, IllegalStateException("La pestaña no está abierta"))
-        val file = File.createTempFile("nexo-page", ".pdf", appContext.cacheDir)
+        // Con la caché llena createTempFile lanza IOException: antes cerraba la app.
+        val file = runCatching { File.createTempFile("nexo-page", ".pdf", appContext.cacheDir) }
+            .getOrElse { return onResult(null, it) }
         runCatching {
             target.printToPdf(file.path) { path, success ->
                 if (!success) {
@@ -740,11 +742,20 @@ class CefriumEngineSession internal constructor(
                     onResult(null, IllegalStateException("Chromium no pudo generar el PDF"))
                     return@printToPdf
                 }
-                val stream = object : FileInputStream(path ?: file.path) {
-                    override fun close() {
-                        super.close()
-                        file.delete()
+                val output = path?.let(::File) ?: file
+                val stream = runCatching {
+                    object : FileInputStream(output) {
+                        override fun close() {
+                            super.close()
+                            output.delete()
+                            file.delete()
+                        }
                     }
+                }.getOrElse { err ->
+                    output.delete()
+                    file.delete()
+                    onResult(null, err)
+                    return@printToPdf
                 }
                 onResult(stream, null)
             }
@@ -1158,6 +1169,9 @@ class CefriumEngineSession internal constructor(
         override fun shouldOverrideKeyEvent(browser: CefriumBrowser, event: KeyEvent): Boolean = false
     }
 
+    /** Chromium está descargando un archivo de esta pestaña: cerrar su navegador lo perdería. */
+    internal fun hasActiveDownloads(): Boolean = downloads.hasActive()
+
     internal fun startDownload(url: String): Boolean {
         if (TabRouting.preparing(this) || !com.nexo.browser.UrlSafety.isWebUrl(url)) return false
         val target = liveBrowser() ?: return false
@@ -1229,13 +1243,25 @@ class CefriumEngineSession internal constructor(
             }
         }
 
+        /** El navegador se cierra (pestaña cerrada o superficie recreada): sus descargas se pierden. */
         fun discardAll() {
+            if (files.isEmpty()) return
+            val interrupted = files.values.count { !it.progress.cancelled }
             files.values.forEach { pending ->
                 com.nexo.browser.DownloadStore.finishNative(pending.progress)
                 pending.file.discard()
             }
             files.clear()
+            // Antes se borraban en silencio (p. ej. al cambiar de tema o reconstruir la superficie).
+            if (interrupted > 0) {
+                TabManager.notifyMessage(
+                    if (interrupted == 1) "Se interrumpió una descarga en curso. Vuelve a descargar el archivo."
+                    else "Se interrumpieron $interrupted descargas en curso. Vuelve a descargarlas."
+                )
+            }
         }
+
+        fun hasActive(): Boolean = files.isNotEmpty()
     }
 
     companion object {

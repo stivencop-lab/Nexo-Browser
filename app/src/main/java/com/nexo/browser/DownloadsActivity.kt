@@ -18,6 +18,11 @@ class DownloadsActivity : Activity() {
     // Descargas en curso, mostradas antes que las terminadas.
     private var running: List<ActiveDownload> = emptyList()
     private var runningKey = ""
+    /** Filas mostradas: en curso primero y después las terminadas. */
+    private val rows = ArrayList<ListRow>()
+    private var entryRows: List<ListRow> = emptyList()
+    private var listRevision = -1L
+    private val adapter by lazy { ThemeManager.rowsAdapter(this, rows) }
     private var privateScope: String? = null
     private val progressListener: () -> Unit = { refresh() }
 
@@ -36,7 +41,8 @@ class DownloadsActivity : Activity() {
         findViewById<TextView>(R.id.listTitle).text = if (privateScope == null) "Descargas" else "Descargas privadas"
 
         findViewById<Button>(R.id.listAction).apply {
-            text = "Limpiar lista"
+            // En privado los archivos solo se alcanzan desde esta lista: vaciarla también los borra.
+            text = if (privateScope == null) "Limpiar lista" else "Borrar todo"
             setOnClickListener {
                 DownloadStore.clearList(this@DownloadsActivity, privateScope)
                 refresh()
@@ -84,30 +90,18 @@ class DownloadsActivity : Activity() {
             }
     }
 
+    /**
+     * Mientras hay descargas en curso se llama cada 800 ms. Antes volvía a leer y analizar la
+     * lista guardada en cada aviso y creaba un adaptador nuevo, que re-inflaba todas las filas.
+     * Ahora la lista terminada solo se lee cuando cambia y las filas se reciclan.
+     */
     private fun refresh() {
-        val updated = DownloadStore.list(this, privateScope)
-        val active = DownloadStore.activeDownloads(privateScope)
-        // Con descargas en curso la lista se redibuja con cada avance.
-        val key = active.joinToString { it.id + ":" + it.received.get() + ":" + it.connections }
-        if (listView.adapter != null && updated == entries && key == runningKey) return
-        entries = updated
-        running = active
-        runningKey = key
-        findViewById<Button>(R.id.listAction).isEnabled = entries.isNotEmpty()
-        val position = listView.firstVisiblePosition
-        val top = listView.getChildAt(0)?.top ?: 0
-        listView.adapter = ThemeManager.rowsAdapter(
-            this,
-            running.map { job ->
-                ListRow(
-                    title = job.fileName,
-                    subtitle = DownloadStore.progressText(this, job).ifBlank { "Iniciando…" },
-                    meta = "Toca para cancelar",
-                    badge = if (job.percent >= 0) "${job.percent}%" else "↓",
-                    status = "Descargando",
-                    statusTone = NexoUi.Tone.INFO
-                )
-            } + entries.map {
+        val revision = DownloadStore.revision
+        val listChanged = revision != listRevision
+        if (listChanged) {
+            listRevision = revision
+            entries = DownloadStore.list(this, privateScope)
+            entryRows = entries.map {
                 val ext = it.fileName.substringAfterLast('.', "").uppercase().take(4)
                 val source = runCatching { android.net.Uri.parse(it.sourceUrl).host }
                     .getOrNull()
@@ -122,9 +116,28 @@ class DownloadsActivity : Activity() {
                     badge = ext.ifBlank { "↓" }
                 )
             }
-        )
-        // Sin saltos de desplazamiento al actualizar el progreso.
-        listView.setSelectionFromTop(position, top)
+        }
+        val active = DownloadStore.activeDownloads(privateScope)
+        // Con descargas en curso las filas se actualizan con cada avance.
+        val key = active.joinToString { it.id + ":" + it.received.get() + ":" + it.connections }
+        if (listView.adapter != null && !listChanged && key == runningKey) return
+        running = active
+        runningKey = key
+        findViewById<Button>(R.id.listAction).isEnabled = entries.isNotEmpty()
+        rows.clear()
+        running.mapTo(rows) { job ->
+            ListRow(
+                title = job.fileName,
+                subtitle = DownloadStore.progressText(this, job).ifBlank { "Iniciando…" },
+                meta = "Toca para cancelar",
+                badge = if (job.percent >= 0) "${job.percent}%" else "↓",
+                status = "Descargando",
+                statusTone = NexoUi.Tone.INFO
+            )
+        }
+        rows.addAll(entryRows)
+        // El mismo adaptador conserva el desplazamiento y las vistas recicladas.
+        if (listView.adapter == null) listView.adapter = adapter else adapter.notifyDataSetChanged()
     }
 
     private fun open(entry: DownloadEntry) {

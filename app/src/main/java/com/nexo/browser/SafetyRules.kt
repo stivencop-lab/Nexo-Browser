@@ -31,6 +31,10 @@ object UrlSafety {
             "password|passwd|pwd|signature|sig|x-amz-[a-z0-9-]+)$"
     )
 
+    // Se consultan en cada tecla de la barra de direcciones: compiladas una sola vez.
+    private val ipLikePrefix = Regex("^\\d{1,3}(\\.\\d{1,3}){1,3}")
+    private val secretAssignment = Regex("(?i)\\b(password|passwd|token|api[_-]?key|secret)\\s*[=:]")
+
     fun scheme(url: String): String? {
         val cleaned = url
             .filterNot { it == '\t' || it == '\n' || it == '\r' }
@@ -127,8 +131,8 @@ object UrlSafety {
         val first = text.substringBefore(' ').substringBefore('/').lowercase()
         if (!text.contains(' ') && (first.contains('.') || first.contains(':'))) return true
         if (first == "localhost" || first.endsWith(".local") || first.endsWith(".lan") || first.endsWith(".internal")) return true
-        if (Regex("^\\d{1,3}(\\.\\d{1,3}){1,3}").containsMatchIn(first)) return true
-        if (Regex("(?i)\\b(password|passwd|token|api[_-]?key|secret)\\s*[=:]").containsMatchIn(text)) return true
+        if (ipLikePrefix.containsMatchIn(first)) return true
+        if (secretAssignment.containsMatchIn(text)) return true
         return false
     }
 

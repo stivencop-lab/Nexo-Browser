@@ -10,6 +10,13 @@ class NavigationStabilityTest {
         assertTrue(TabNavigation.canRestore("https://video.test/watch/2","https://video.test/watch/2"))
         assertFalse(TabNavigation.canRestore("https://video.test/watch/2#next","https://video.test/watch/2"))
     }
+    @Test fun fragmentOnlyChangesKeepTheSameDocument() {
+        assertFalse(TabNavigation.changesDocument("https://wiki.test/A", "https://wiki.test/A#Historia"))
+        assertFalse(TabNavigation.changesDocument("https://wiki.test/A#x", "https://wiki.test/A#y"))
+        assertFalse(TabNavigation.changesDocument("https://wiki.test/A#x", "https://wiki.test/A"))
+        assertTrue(TabNavigation.changesDocument("https://wiki.test/A#x", "https://wiki.test/B#x"))
+        assertTrue(TabNavigation.changesDocument("https://wiki.test/A?q=1", "https://wiki.test/A?q=2"))
+    }
     @Test fun stolenCrossOriginVideoTapRequiresWindowConsent() {
         assertTrue(TabNavigation.needsWindowConfirmation("https://player.test/embed","https://ads.test/open"))
         assertTrue(TabNavigation.needsWindowConfirmation("https://player.test/embed","about:blank"))
