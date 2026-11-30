@@ -2,6 +2,28 @@
 
 Cambios visibles de cada versión de Nexo Browser. Los APK firmados y sus sumas SHA-256 están en [Releases](https://github.com/stivencop-lab/Nexo-Browser/releases).
 
+## [0.40.5] · 2026-11-30
+
+`versionCode 85` · Chromium 158 · Cefrium 0.22.0
+
+### Nexo Dark Engine (cero destello blanco)
+
+- **Oscuro desde el primer milisegundo.** El escudo oscuro se inyecta mediante `document.adoptedStyleSheets` (inmune a políticas CSP estrictas y activo antes de que exista `<html>`), junto con `MutationObserver` sobre el nodo raíz y escudo temprano de contenedores antes del primer pintado.
+- **Transición sin parpadeo con Dark Reader.** En el modo profundo, Dark Reader se precarga al inicio y el escudo oscuro solo se retira cuando sus hojas dinámicas están listas.
+- **Lienzo coherente al abrir o cambiar de pestaña.** El pool de procesos en reserva (`SpareRendererPool`), el cambio de pestaña (`MainActivity`) y la navegación (`onLoadStart`) aplican el color de lienzo de Nexo Dark por sitio, y el interruptor por sitio actualiza el motor al momento.
+
+### Traductor moderno de páginas
+
+- **Detección automática y píldora flotante Liquid Glass.** Al cargar una página en otro idioma (solo pestañas normales y conexión directa; nunca en privadas, Burner o proxy/Tor), Nexo detecta el idioma en el dispositivo sin red y muestra arriba una píldora flotante Liquid Glass con traducción en un toque y restauración a «Original».
+- **Hoja de opciones rápidas.** Cambio de idioma destino (37 idiomas), selector de motor (Google, DeepL o Nexo AI) y reglas «Traducir siempre este sitio», «Nunca traducir este sitio» y «Nunca traducir este idioma».
+- **Corrección y velocidad.** El traductor ahora respeta el idioma elegido en **Ajustes › Idioma de traducción** (antes leía la preferencia de subtítulos), prioriza primero el texto visible en pantalla y divide lotes automáticamente si Google desalinea líneas.
+
+### Subtítulos en vivo
+
+- **Japonés y escrituras sin espacios (CJK/tailandés).** Conteo de palabras equitativo por caracteres, unión sin espacios artificiales, traducción anticipada desde 3 caracteres, seguimiento DOM sin espacios y código de origen explícito (`sl=ja`, `source_lang=JA` e inferencia por kana/hangul/tailandés) para evitar confusiones con chino.
+- **Filtro anti-alucinaciones en música.** Se desactivan muletillas (`filler_words=false`), se evalúa la confianza y eventos VAD (`SpeechStarted`) de Deepgram para descartar palabras fantasma, bucles musicales («ああああ», «la la la la») y frases de cierre falsas, y la ganancia de audio (`PlaybackPcm.Gain`) decae en silencio en lugar de amplificar música de fondo.
+- **Mejor sincronización y coherencia.** Búferes previos a conexión y cola PCM acotados (~1 s), descarte automático de frases que ya salieron de pantalla antes de traducir, TTL más ágil (4,5 s), supresión de palabras duplicadas en límites interinos y salto inmediato cuando el idioma detectado coincide con el destino.
+
 ## [0.40.4] · 2026-11-30
 
 `versionCode 84` · Chromium 158 · Cefrium 0.22.0
@@ -49,6 +71,7 @@ Cambios visibles de cada versión de Nexo Browser. Los APK firmados y sus sumas 
 
 Las notas de versiones anteriores están en cada [release de GitHub](https://github.com/stivencop-lab/Nexo-Browser/releases) y en la documentación histórica: [v0.29.0](docs/VERSION-0.29.0.md), [v0.28.0](docs/VERSION-0.28.0.md) y las [auditorías](docs/README.md#historial).
 
+[0.40.5]: https://github.com/stivencop-lab/Nexo-Browser/releases/tag/v0.40.5
 [0.40.4]: https://github.com/stivencop-lab/Nexo-Browser/releases/tag/v0.40.4
 [0.40.3]: https://github.com/stivencop-lab/Nexo-Browser/releases/tag/v0.40.3
 [0.40.2]: https://github.com/stivencop-lab/Nexo-Browser/releases/tag/v0.40.2
