@@ -80,6 +80,7 @@ Android solo actualiza encima si el APK tiene el mismo paquete (`com.nexo.browse
 - **Nexo Dark sin destello blanco.** Las páginas claras se oscurecen desde el primer milisegundo antes del primer pintado mediante hojas adoptadas (`adoptedStyleSheets`), lienzo inicial sincronizado por sitio y relevo sin parpadeo hacia Dark Reader.
 - **Traductor moderno Liquid Glass.** Nexo detecta localmente páginas en otro idioma y muestra una píldora flotante discreta arriba con traducción en un toque, botón «Original», cambio rápido de idioma y reglas «Traducir siempre / Nunca» por sitio.
 - **Subtítulos en vivo más precisos y sincronizados.** Soporte nativo para japonés y escrituras sin espacios (CJK/tailandés), filtro anti-alucinaciones frente a música y ruido, ganancia de audio que no amplifica silencios y cola de traducción sin arrastre de líneas atrasadas.
+- **Reproductor Nexo (modo cine HTML5 nativo).** Botón **Reproductor** en cualquier página con video y acceso en pantalla completa para reemplazar los controles del sitio por el reproductor nativo de Nexo con barra de progreso interactiva y vista previa, saltos **±10 s**, silencio, bucle, velocidad, ajuste de imagen, bloqueo y gestos.
 
 La v0.40.4 introdujo la traducción de subtítulos por frases completas y el modelo nova-3 en todos los idiomas.
 
@@ -94,7 +95,7 @@ La v0.40.4 introdujo la traducción de subtítulos por frases completas y el mod
 | **Privadas y Burner** | Perfiles aislados que no dejan historial ni miniaturas. Cada identidad Burner puede tener su propio proxy y correo temporal. [Guía](docs/PESTANAS-RED-BURNER.md) |
 | **Control del sitio** | Zoom, modo oscuro, escudo y permisos (cámara, micrófono, ubicación y notificaciones) por sitio, desde el icono junto al dominio. |
 | **Lectura** | Modo lectura con tipografía ajustable y lectura en voz alta, archivo sin conexión (hasta 50 artículos o 10 MB) y traducción reversible de la página. [Traducción](docs/TRADUCCION-EN-LINEA.md) |
-| **Multimedia** | Vídeo flotante (PiP), gestos y velocidad en pantalla completa, controles en la notificación y reproducción en segundo plano. |
+| **Multimedia** | Reproductor Nexo HTML5 (modo cine con barra interactiva y saltos ±10 s), vídeo flotante (PiP), gestos y velocidad en pantalla completa, controles en la notificación y reproducción en segundo plano. |
 | **Subtítulos en vivo** | Pistas del vídeo, texto del reproductor o transcripción del audio con tu clave de Deepgram, con traducción opcional. [Guía](docs/DIAGNOSTICO-SUBTITULOS.md) |
 | **Nexo AI** | Conversaciones guardadas, resumen y preguntas sobre la página, agente que propone acciones que tú confirmas y comparación de modelos. [Guía](docs/NEXO-AI-5.1.md) |
 | **Apariencia** | Temas Obsidian, OLED, Paper o Sistema; acentos Monocromo, Cobalto Editorial, Bermellón y Salvia; barra Liquid Glass con tres intensidades. |

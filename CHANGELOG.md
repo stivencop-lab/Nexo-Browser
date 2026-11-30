@@ -24,6 +24,12 @@ Cambios visibles de cada versión de Nexo Browser. Los APK firmados y sus sumas 
 - **Filtro anti-alucinaciones en música.** Se desactivan muletillas (`filler_words=false`), se evalúa la confianza y eventos VAD (`SpeechStarted`) de Deepgram para descartar palabras fantasma, bucles musicales («ああああ», «la la la la») y frases de cierre falsas, y la ganancia de audio (`PlaybackPcm.Gain`) decae en silencio en lugar de amplificar música de fondo.
 - **Mejor sincronización y coherencia.** Búferes previos a conexión y cola PCM acotados (~1 s), descarte automático de frases que ya salieron de pantalla antes de traducir, TTL más ágil (4,5 s), supresión de palabras duplicadas en límites interinos y salto inmediato cuando el idioma detectado coincide con el destino.
 
+### Reproductor nativo HTML5 (Reproductor Nexo)
+
+- **Sustitución en un toque del reproductor web.** Nuevo botón flotante **Reproductor** junto a `CC` y `Mini` (más acceso directo **Reproductor Nexo** en pantalla completa y opción «Usar Reproductor Nexo en pantalla completa» en el panel multimedia) que aísla el video HTML5 o `<iframe>` sobre negro puro con hojas CSP-proof (`pip.css`) sin romper MSE, HLS ni la sesión del sitio.
+- **Interfaz de cine completa.** Degradados cinematográficos superior e inferior, controles centrales **-10 s / Play-Pause / +10 s** (ajustables al paso de salto por sitio), **barra de progreso interactiva** (`CinemaSeekBar`) con tramo en búfer y burbuja de vista previa temporal al arrastrar, silencio, repetición en bucle, subtítulos (`CC`), `Mini` (PiP), velocidad, ajuste de imagen, giro, bloqueo y cambio instantáneo al reproductor web.
+- **Gestos y ergonomía.** Conserva doble toque lateral, brillo/volumen vertical, búsqueda horizontal y 2× al mantener pulsado; en modo Reproductor Nexo ningún toque accidental se filtra a anuncios o capas ocultas del sitio y respeta recortes de cámara (`displayCutout`).
+
 ## [0.40.4] · 2026-11-30
 
 `versionCode 84` · Chromium 158 · Cefrium 0.22.0
