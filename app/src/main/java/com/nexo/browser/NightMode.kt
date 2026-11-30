@@ -13,13 +13,13 @@ object NightMode {
     fun effective(context: Context, hostOrUrl: String? = null): String? =
         DarkEngine.effectiveBackground(context, hostOrUrl)
 
-    /** Cambia la excepción del sitio y la aplica al momento a todos sus marcos. */
+    /** Cambia la excepción del sitio y la aplica al momento al motor y a todos sus marcos. */
     fun toggleSite(context: Context, host: String, excluded: Boolean) {
         BrowserPrefs.setNightException(context, host, excluded)
         if (!excluded && DarkEngine.siteMode(context, host) == DarkEngine.MODE_LIGHT) {
             DarkEngine.setSiteMode(context, host, null)
         } else {
-            ExtensionManager.sendBrowserState(context)
+            DarkEngine.notifyApplied(context)
         }
     }
 }

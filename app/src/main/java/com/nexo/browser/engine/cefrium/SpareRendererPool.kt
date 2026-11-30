@@ -34,7 +34,12 @@ internal object SpareRendererPool {
         if (supported && activity != null && !activity.isDestroyed && !activity.isFinishing &&
             Cefrium.isInitialized() && spare == null) {
             spare = runCatching {
-                CefriumBrowser.createWithSurface(activity, CefriumProfile.getDefault()).apply { setPageVisible(false) }
+                val policy = com.nexo.browser.dark.DarkEngine.policyFor(activity)
+                CefriumBrowser.createWithSurface(activity, CefriumProfile.getDefault()).apply {
+                    setDarkMode(policy.enabled)
+                    setBackgroundColor(com.nexo.browser.dark.DarkEngine.canvasColor(policy))
+                    setPageVisible(false)
+                }
             }.onFailure { EngineDiagnostics.log("No se pudo precalentar Cefrium", it) }.getOrNull()
         }
         false

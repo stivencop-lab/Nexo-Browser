@@ -72,16 +72,20 @@ class CefriumPageView(context: Context) : FrameLayout(context), EngineView, Pull
     /** Chromium hace su propio "deslizar para recargar" (ver Ajustes); el de Nexo no interviene. */
     override val canPullToRefresh: Boolean get() = false
 
+    internal fun syncCanvasColor(color: Int) {
+        setBackgroundColor(color)
+        snapshotOverlay.setBackgroundColor(color)
+    }
+
     override fun attach(session: EngineSession, background: Int) {
         val target = session as CefriumEngineSession
-        setBackgroundColor(background)
-        snapshotOverlay.setBackgroundColor(background)
+        syncCanvasColor(background)
         (context as? Activity)?.let { CefriumEngine.register(it) }
         if (current !== target) current?.let { detach(it) }
         current = target
         target.host = this
         target.ensureBrowser()
-        target.browser?.setBackgroundColor(background)
+        target.syncDarkCanvas()
         attachBrowser(target)
     }
 

@@ -287,3 +287,110 @@ test("a site's own dark theme class (Tailwind html.dark) is respected", () => {
   assert.equal(ctrl.applyConfig({ enabled: true, background: "#0c1222", strategy: "css" }), "native");
   assert.equal(styles.has(darkEngine.ENGINE_STYLE_ID), false);
 });
+
+test("zero-flash: paints via adoptedStyleSheets at document_start even before documentElement exists", () => {
+  const sheets = [];
+  class FakeCSSStyleSheet {
+    constructor() { this.css = ""; }
+    replaceSync(text) { this.css = String(text); }
+  }
+  const dom = loadingDom({ prefersDark: false });
+  const savedRoot = dom.doc.documentElement;
+  const savedHead = dom.doc.head;
+  const savedBody = dom.doc.body;
+  dom.doc.documentElement = null;
+  dom.doc.head = null;
+  dom.doc.body = null;
+  dom.doc.adoptedStyleSheets = sheets;
+  dom.win.CSSStyleSheet = FakeCSSStyleSheet;
+  let observerCb = null;
+  dom.win.MutationObserver = class {
+    constructor(cb) { observerCb = cb; }
+    observe() {}
+    disconnect() { observerCb = null; }
+  };
+
+  dom.win[darkEngine.BOOT_KEY] = Object.freeze({ enabled: true, excluded: false, background: "#000000", oled: true, strategy: "hybrid" });
+  const ctrl = darkEngine.createController({ document: dom.doc, window: dom.win });
+  assert.equal(ctrl.bootstrapEarly(), true);
+  assert.equal(ctrl.state.shieldActive, true);
+  assert.ok(dom.doc.adoptedStyleSheets.length >= 2, "adoptedStyleSheets must paint dark before <html> is created");
+  assert.ok(dom.doc.adoptedStyleSheets.some(s => s.css.includes("background-color:#000000 !important")), "shield covers light containers immediately");
+  assert.ok(observerCb, "watches document for <html> creation");
+
+  // Parser creates <html> and <head>: attributes & meta color-scheme are synced before DOMContentLoaded
+  dom.doc.documentElement = savedRoot;
+  dom.doc.head = savedHead;
+  observerCb();
+  assert.equal(dom.attrs.get("data-nexo-dark-early"), "true");
+  assert.equal(dom.attrs.get("data-nexo-dark-css"), "true");
+
+  // Disable cleans up every adoptedStyleSheet too
+  dom.doc.body = savedBody;
+  ctrl.applyConfig({ enabled: false });
+  assert.equal(dom.doc.adoptedStyleSheets.length, 0);
+  assert.equal(ctrl.state.shieldActive, false);
+});
+
+test("zero-flash: detectNativeDark suspends adoptedStyleSheets shield so light pages are never misclassified as dark", () => {
+  class FakeCSSStyleSheet {
+    constructor() { this.css = ""; }
+    replaceSync(text) { this.css = String(text); }
+  }
+  const dom = loadingDom({ prefersDark: true, bodyBg: "rgb(255, 255, 255)" });
+  dom.doc.adoptedStyleSheets = [];
+  dom.win.CSSStyleSheet = FakeCSSStyleSheet;
+  dom.win.getComputedStyle = () => ({
+    backgroundColor: dom.doc.adoptedStyleSheets.length > 0 ? "rgb(12, 18, 34)" : "rgb(255, 255, 255)"
+  });
+
+  dom.win[darkEngine.BOOT_KEY] = { enabled: true, excluded: false, background: "#0c1222", oled: false, strategy: "css" };
+  const ctrl = darkEngine.createController({ document: dom.doc, window: dom.win });
+  ctrl.bootstrapEarly();
+  assert.equal(ctrl.state.shieldActive, true);
+  dom.fire("DOMContentLoaded");
+  assert.equal(ctrl.state.activeEngine, "css", "light page stays darkened instead of falsely switching to native");
+  assert.equal(ctrl.state.shieldActive, false, "temporary shield releases after final CSS assessment");
+});
+
+test("zero-flash: Dark Reader preloads at document_start in dark_reader strategy and holds shield during external CSS fetch", async () => {
+  class FakeCSSStyleSheet {
+    constructor() { this.css = ""; }
+    replaceSync(text) { this.css = String(text); }
+  }
+  const dom = loadingDom({ prefersDark: true, bodyBg: "rgb(255, 255, 255)" });
+  dom.doc.adoptedStyleSheets = [];
+  dom.win.CSSStyleSheet = FakeCSSStyleSheet;
+  let drSynced = false;
+  dom.doc.querySelectorAll = (sel) => {
+    if (sel.includes('link[rel~="stylesheet"]')) return [{ href: "https://example.com/site.css" }];
+    if (sel.includes("darkreader--sync")) return drSynced ? [{ textContent: "body { background-color: #0c1222 !important; color: #e8e6e3 !important; }" }] : [];
+    return [];
+  };
+
+  let preloads = 0;
+  let reader = null;
+  dom.win[darkEngine.BOOT_KEY] = { enabled: true, excluded: false, background: "#0c1222", oled: false, strategy: "dark_reader" };
+  const ctrl = darkEngine.createController({
+    document: dom.doc,
+    window: dom.win,
+    loadDarkReader: () => {
+      preloads++;
+      reader = { enable() {}, disable() {}, setFetchMethod() {} };
+      return Promise.resolve(true);
+    },
+    getDarkReader: () => reader
+  });
+
+  ctrl.bootstrapEarly();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(preloads, 1, "Dark Reader starts preloading at document_start before DOMContentLoaded");
+
+  dom.fire("DOMContentLoaded");
+  assert.equal(ctrl.state.activeEngine, "dark_reader");
+  assert.equal(ctrl.state.shieldActive, true, "keeps dark shield until Dark Reader finishes syncing external CSS");
+
+  drSynced = true;
+  await new Promise(resolve => setTimeout(resolve, 80));
+  assert.equal(ctrl.state.shieldActive, false, "releases shield cleanly once Dark Reader output is ready");
+});
