@@ -95,6 +95,20 @@ class MainActivity :
     private lateinit var extensionBannerText: TextView
     private lateinit var extensionBannerAction: Button
     private lateinit var extensionBannerDismiss: ImageButton
+    private lateinit var translateBanner: LinearLayout
+    private lateinit var translateBannerIcon: ImageView
+    private lateinit var translateBannerText: TextView
+    private lateinit var translateBannerAction: Button
+    private lateinit var translateBannerOptions: ImageButton
+    private lateinit var translateBannerDismiss: ImageButton
+    private var translateBannerActionPrimary: Boolean? = null
+    private val translatorListener = object : TranslatorManager.Listener {
+        override fun onTranslationStateChanged(session: EngineSession) {
+            if (isFinishing || isDestroyed) return
+            val tab = TabManager.activeTab() ?: return
+            if (tab.session === session) updateTranslateBanner(tab)
+        }
+    }
     private var currentStoreExtension: com.nexo.browser.extensions.hub.ExtensionStoreResolver.ResolvedTarget.StoreExtension? = null
     private val dismissedStoreKeys = HashSet<String>()
     private lateinit var miniPlayerButton: Button
@@ -491,6 +505,12 @@ class MainActivity :
         extensionBannerText = findViewById(R.id.extensionBannerText)
         extensionBannerAction = findViewById(R.id.extensionBannerAction)
         extensionBannerDismiss = findViewById(R.id.extensionBannerDismiss)
+        translateBanner = findViewById(R.id.translateBanner)
+        translateBannerIcon = findViewById(R.id.translateBannerIcon)
+        translateBannerText = findViewById(R.id.translateBannerText)
+        translateBannerAction = findViewById(R.id.translateBannerAction)
+        translateBannerOptions = findViewById(R.id.translateBannerOptions)
+        translateBannerDismiss = findViewById(R.id.translateBannerDismiss)
         miniPlayerButton = findViewById(R.id.miniPlayerButton)
         captionsButton = findViewById(R.id.captionsButton)
         captionView = findViewById(R.id.captionView)
@@ -523,8 +543,8 @@ class MainActivity :
         miniPill.setOnClickListener { focusOmniboxForEditing() }
         omniboxCapsule.setOnClickListener { focusOmniboxForEditing() }
         val suggestionsView = findViewById<View>(R.id.omniboxSuggestions)
-        val glassControls = listOf(chromeIsland, tabButton, miniPill, browserDock, findBar, extensionInstallBanner, privateBanner, suggestionsView)
-        val allGlassViews = listOf(chromeIsland, tabButton, miniPill, browserDock, findBar, extensionInstallBanner, privateBanner, suggestionsView, captionsButton, miniPlayerButton, nexoAiPill)
+        val glassControls = listOf(chromeIsland, tabButton, miniPill, browserDock, findBar, extensionInstallBanner, translateBanner, privateBanner, suggestionsView)
+        val allGlassViews = listOf(chromeIsland, tabButton, miniPill, browserDock, findBar, extensionInstallBanner, translateBanner, privateBanner, suggestionsView, captionsButton, miniPlayerButton, nexoAiPill)
         glassControls.forEach { NexoGlass.follow(it, startPage) }
         val cefPage = engineView as? com.nexo.browser.engine.cefrium.CefriumPageView
         if (cefPage != null) {
@@ -642,6 +662,38 @@ class MainActivity :
         extensionBannerDismiss.setOnClickListener {
             currentStoreExtension?.let { dismissedStoreKeys.add("${it.store.name}:${it.extensionId}") }
             extensionInstallBanner.visibility = View.GONE
+        }
+        TranslatorManager.attach(translatorListener)
+        translateBannerAction.setOnClickListener {
+            val tab = TabManager.activeTab() ?: return@setOnClickListener
+            val state = TranslatorManager.stateOf(tab.session)
+            if (state.phase == TranslatorManager.Phase.TRANSLATING) return@setOnClickListener
+            NexoMotion.pulse(it, 0.92f)
+            if (state.phase == TranslatorManager.Phase.TRANSLATED) {
+                TranslatorManager.restoreActive(this) { _, message ->
+                    runOnUiThread { Toastish.show(this, message) }
+                }
+            } else {
+                TranslatorManager.translateActive(
+                    this,
+                    targetOverride = TranslatorManager.resolveTargetLanguage(this),
+                    sourceLang = state.sourceLang
+                ) { ok, message ->
+                    runOnUiThread {
+                        if (!ok) Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
+        }
+        val openTranslateOptions = View.OnClickListener {
+            TranslatorManager.showOptionsSheet(this, TabManager.activeTab()?.session)
+        }
+        translateBannerOptions.setOnClickListener(openTranslateOptions)
+        translateBannerText.setOnClickListener(openTranslateOptions)
+        translateBannerIcon.setOnClickListener(openTranslateOptions)
+        translateBannerDismiss.setOnClickListener {
+            TranslatorManager.dismissBanner(TabManager.activeTab()?.session)
+            translateBanner.visibility = View.GONE
         }
         miniPlayerButton.setOnClickListener { startMiniPlayer() }
         captionsButton.setOnClickListener { toggleCaptions() }
@@ -785,6 +837,7 @@ class MainActivity :
         setChromeCompact(false)
         findDocument = TabManager.activeTab()?.navigationEpoch ?: -1L
         findBar.visibility = View.VISIBLE
+        if (::translateBanner.isInitialized) translateBanner.visibility = View.GONE
         findCount.text = ""
         if (findInput.hasFocus()) showKeyboard(findInput) else findInput.requestFocus()
         layoutEdgeToEdge()
@@ -800,6 +853,7 @@ class MainActivity :
         (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager)
             .hideSoftInputFromWindow(findInput.windowToken, 0)
         findInput.clearFocus()
+        TabManager.activeTab()?.let { updateTranslateBanner(it) }
         syncPredictiveBack()
     }
 
@@ -1639,6 +1693,13 @@ class MainActivity :
         extensionBannerText.typeface = ThemeManager.fontMedium(this)
         ThemeManager.styleButton(this, extensionBannerAction, primary = true)
         ThemeManager.styleIconButton(this, extensionBannerDismiss)
+        translateBannerIcon.imageTintList = android.content.res.ColorStateList.valueOf(if (p.isMonochrome) p.text else p.accentSwatch)
+        translateBannerText.setTextColor(p.text)
+        translateBannerText.typeface = ThemeManager.fontMedium(this)
+        translateBannerActionPrimary = null
+        ThemeManager.styleButton(this, translateBannerAction, primary = true)
+        ThemeManager.styleIconButton(this, translateBannerOptions)
+        ThemeManager.styleIconButton(this, translateBannerDismiss)
         progress.progressTintList = android.content.res.ColorStateList.valueOf(if (p.isMonochrome) p.text else p.accentSwatch)
         progress.progressBackgroundTintList =
             android.content.res.ColorStateList.valueOf(android.graphics.Color.TRANSPARENT)
@@ -1706,6 +1767,10 @@ class MainActivity :
             if (::extensionInstallBanner.isInitialized) {
                 extensionInstallBanner.background = glass(extensionInstallBanner, NexoUi.Tokens.RADIUS_CARD)
                 NexoGlass.float(extensionInstallBanner, p)
+            }
+            if (::translateBanner.isInitialized) {
+                translateBanner.background = glass(translateBanner, NexoUi.Tokens.RADIUS_PILL)
+                NexoGlass.float(translateBanner, p)
             }
             if (::privateBanner.isInitialized) {
                 privateBanner.background = glass(privateBanner, NexoUi.Tokens.RADIUS_PILL, smoked = true)
@@ -2009,8 +2074,10 @@ class MainActivity :
             webBackdrop?.reset()
             (engineView as? com.nexo.browser.engine.cefrium.CefriumPageView)?.selectTab(tab.id)
             // El motor separa la vista anterior y conserva la cubierta si se está recuperando esta pestaña.
-            // Fondo del tema mientras la página pinta (evita el destello blanco).
-            engineView.attach(session, ThemeManager.palette(this).background)
+            // Lienzo inicial acorde a Nexo Dark (evita cualquier destello blanco desde el milisegundo 0).
+            val attachCanvas = if (BrowserPrefs.isNexoHome(tab.url)) ThemeManager.palette(this).background
+                else com.nexo.browser.dark.DarkEngine.canvasColorInt(this, tab.url)
+            engineView.attach(session, attachCanvas)
             attachedSession = session
             webBackdrop?.markDirty()
         }
@@ -2066,6 +2133,7 @@ class MainActivity :
             if (!hideChrome && tab?.burnerId != null) View.VISIBLE else View.GONE
         statusScrim.visibility = if (hideChrome) View.GONE else View.VISIBLE
         if (hideChrome) extensionInstallBanner.visibility = View.GONE else tab?.let { updateExtensionInstallBanner(it) }
+        if (hideChrome) translateBanner.visibility = View.GONE else tab?.let { updateTranslateBanner(it) }
         progress.visibility =
             if (!hideChrome && tab?.isLoading == true) View.VISIBLE else View.GONE
         nexoAiPill.setSuppressed(hideChrome)
@@ -2249,6 +2317,7 @@ class MainActivity :
             if (!immersive && tab.burnerId != null) View.VISIBLE else View.GONE
         styleChromeGlass()
         updateExtensionInstallBanner(tab)
+        updateTranslateBanner(tab)
         title = if (tab.isPrivate) "Navegación privada" else tab.title
         updateMiniPlayerChip()
         syncPredictiveBack()
@@ -2296,6 +2365,86 @@ class MainActivity :
         extensionInstallBanner.visibility = View.VISIBLE
     }
 
+    /**
+     * Píldora flotante superior de traducción (Liquid Glass): aparece al detectar una página en
+     * otro idioma y acompaña el estado (Traduciendo / Traducido · Original / Opciones).
+     */
+    private fun updateTranslateBanner(tab: BrowserTab) {
+        if (!::translateBanner.isInitialized) return
+        if (immersive || BrowserPrefs.isNexoHome(tab.url) || (::findBar.isInitialized && findBar.visibility == View.VISIBLE)) {
+            translateBanner.visibility = View.GONE
+            return
+        }
+        val state = TranslatorManager.stateOf(tab.session)
+        if (state.phase == TranslatorManager.Phase.IDLE || state.dismissed) {
+            translateBanner.visibility = View.GONE
+            return
+        }
+        val p = ThemeManager.palette(this)
+        val effectiveTarget = if (state.phase == TranslatorManager.Phase.OFFERING) {
+            TranslatorManager.resolveTargetLanguage(this)
+        } else {
+            state.targetLang
+        }
+        if (state.phase == TranslatorManager.Phase.OFFERING &&
+            CaptionProtocol.sameLanguage(state.sourceLang, effectiveTarget)
+        ) {
+            translateBanner.visibility = View.GONE
+            return
+        }
+        val targetLabel = CaptionProtocol.languageLabel(effectiveTarget)
+        val sourceLabel = state.sourceLang?.let { CaptionProtocol.languageLabel(it) }
+        val wantsPrimary: Boolean
+        when (state.phase) {
+            TranslatorManager.Phase.OFFERING -> {
+                translateBannerText.text = if (sourceLabel != null) "$sourceLabel → $targetLabel" else "Traducir a $targetLabel"
+                translateBannerAction.text = "Traducir"
+                translateBannerAction.isEnabled = true
+                translateBannerAction.alpha = 1f
+                translateBannerIcon.imageTintList = android.content.res.ColorStateList.valueOf(if (p.isMonochrome) p.text else p.accentSwatch)
+                wantsPrimary = true
+            }
+            TranslatorManager.Phase.TRANSLATING -> {
+                translateBannerText.text = "Traduciendo a $targetLabel…"
+                translateBannerAction.text = "…"
+                translateBannerAction.isEnabled = false
+                translateBannerAction.alpha = 0.6f
+                translateBannerIcon.imageTintList = android.content.res.ColorStateList.valueOf(if (p.isMonochrome) p.text else p.accentSwatch)
+                wantsPrimary = false
+            }
+            TranslatorManager.Phase.TRANSLATED -> {
+                translateBannerText.text = "Traducido · $targetLabel"
+                translateBannerAction.text = "Original"
+                translateBannerAction.isEnabled = true
+                translateBannerAction.alpha = 1f
+                translateBannerIcon.imageTintList = android.content.res.ColorStateList.valueOf(if (p.isMonochrome) p.text else p.accentSwatch)
+                wantsPrimary = false
+            }
+            TranslatorManager.Phase.ERROR -> {
+                translateBannerText.text = "No se pudo traducir"
+                translateBannerAction.text = "Reintentar"
+                translateBannerAction.isEnabled = true
+                translateBannerAction.alpha = 1f
+                translateBannerIcon.imageTintList = android.content.res.ColorStateList.valueOf(p.danger)
+                wantsPrimary = true
+            }
+            TranslatorManager.Phase.IDLE -> return
+        }
+        if (translateBannerActionPrimary != wantsPrimary) {
+            translateBannerActionPrimary = wantsPrimary
+            ThemeManager.styleButton(this, translateBannerAction, primary = wantsPrimary)
+        }
+        val wasGone = translateBanner.visibility != View.VISIBLE
+        translateBanner.visibility = View.VISIBLE
+        if (wasGone) {
+            translateBanner.alpha = 0f
+            translateBanner.translationY = -NexoUi.dp(this, 10f).toFloat()
+            NexoMotion.spring(translateBanner, androidx.dynamicanimation.animation.DynamicAnimation.ALPHA, 1f)
+            NexoMotion.spring(translateBanner, androidx.dynamicanimation.animation.DynamicAnimation.TRANSLATION_Y, 0f)
+            webBackdrop?.markDirty()
+        }
+    }
+
     override fun onStart() {
         if (MigrationMode.enabled(this)) { super.onStart(); return }
         super.onStart()
@@ -2333,6 +2482,7 @@ class MainActivity :
         AppUpdater.resumePendingInstallIfAllowed(this)
         TabManager.activeTab()?.takeIf { BrowserPrefs.isNexoHome(it.url) }?.let { startPage.render(it.isPrivate) }
         TabManager.activeTab()?.let { updateExtensionInstallBanner(it) }
+        TabManager.activeTab()?.let { updateTranslateBanner(it) }
         ExtensionManager.consumePendingAction { ok, message ->
             if (!ok) runOnUiThread { Toast.makeText(this, message, Toast.LENGTH_LONG).show() }
         }
@@ -2610,7 +2760,7 @@ class MainActivity :
             isInPictureInPictureMode,
             hint = display?.status == true,
             bottomObstruction = captionBottomObstruction(),
-            topObstruction = if (immersive) 0 else safeTop
+            topObstruction = if (immersive) 0 else maxOf(safeTop, if (::topOverlay.isInitialized) topOverlay.height else 0)
         )
         // El aviso genérico caduca: volver a dibujar para retirarlo.
         captionView.removeCallbacks(captionHintExpiry)
@@ -3124,6 +3274,7 @@ class MainActivity :
         runCatching { unregisterReceiver(pipControlReceiver) }
         BrowserMediaController.attach(null)
         LiveCaptions.attach(null)
+        TranslatorManager.attach(null)
         if (isFinishing && !isChangingConfigurations) LiveCaptions.stopAll()
         ExtensionManager.detachPromptActivity(this)
         BrowserHosts.detach(this)

@@ -249,6 +249,72 @@
                 android:scaleType="center"
                 android:src="@drawable/ic_menu_close" />
         </LinearLayout>
+
+        <!-- Barra flotante Liquid Glass del traductor: detección automática de idioma en un toque. -->
+        <LinearLayout
+            android:id="@+id/translateBanner"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="12dp"
+            android:layout_marginTop="6dp"
+            android:layout_marginEnd="12dp"
+            android:layout_marginBottom="4dp"
+            android:gravity="center_vertical"
+            android:minHeight="@dimen/touch_target"
+            android:orientation="horizontal"
+            android:paddingStart="12dp"
+            android:paddingTop="4dp"
+            android:paddingEnd="4dp"
+            android:paddingBottom="4dp"
+            android:visibility="gone">
+
+            <ImageView
+                android:id="@+id/translateBannerIcon"
+                android:layout_width="20dp"
+                android:layout_height="20dp"
+                android:layout_marginEnd="8dp"
+                android:importantForAccessibility="no"
+                android:src="@drawable/ic_menu_translate" />
+
+            <TextView
+                android:id="@+id/translateBannerText"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:textSize="13sp"
+                android:textFontWeight="600" />
+
+            <Button
+                android:id="@+id/translateBannerAction"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:minWidth="0dp"
+                android:minHeight="40dp"
+                android:paddingStart="14dp"
+                android:paddingEnd="14dp"
+                android:text="Traducir"
+                android:textAllCaps="false"
+                android:textSize="12.5sp" />
+
+            <ImageButton
+                android:id="@+id/translateBannerOptions"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
+                android:contentDescription="Opciones de traducción"
+                android:scaleType="center"
+                android:src="@drawable/ic_nav_down" />
+
+            <ImageButton
+                android:id="@+id/translateBannerDismiss"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
+                android:contentDescription="Ocultar barra de traducción"
+                android:scaleType="center"
+                android:src="@drawable/ic_menu_close" />
+        </LinearLayout>
     </LinearLayout>
 
     <!-- Cromo inferior: sugerencias + Liquid Split Chrome (o Dock Clásico). -->

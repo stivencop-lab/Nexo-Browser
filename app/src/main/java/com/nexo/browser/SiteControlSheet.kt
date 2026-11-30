@@ -204,13 +204,13 @@ object SiteControlSheet {
         }
 
         if (isWeb && host.isNotBlank()) {
+            val targetName = CaptionProtocol.languageLabel(TranslatorManager.resolveTargetLanguage(activity))
+            val isTranslated = TranslatorManager.isTranslated(tab.session)
             groupAdd(page, NexoUi.actionRow(activity, R.drawable.ic_menu_translate,
-                if (TranslatorManager.isTranslated(tab.session)) "Restaurar idioma original"
-                else "Traducir a ${BrowserPrefs.translatorTarget(activity).uppercase()}") {
+                if (isTranslated) "Traductor · $targetName" else "Traducir a $targetName",
+                if (isTranslated) "Restaurar original, idioma y reglas del sitio" else "Idioma, motor y reglas automáticas") {
                 sheet.dismiss()
-                TranslatorManager.translateActive(activity) { _, message ->
-                    activity.runOnUiThread { Toast.makeText(activity, message, Toast.LENGTH_LONG).show() }
-                }
+                TranslatorManager.showOptionsSheet(activity, tab.session)
             })
             groupAdd(page, NexoUi.actionRow(activity, R.drawable.ic_menu_reader, "Modo lectura") {
                 sheet.dismiss()

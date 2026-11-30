@@ -48,6 +48,69 @@
     return true;
   }
 
+  function isInViewport(el, win) {
+    if (!el || !win || typeof win.innerHeight !== 'number' || win.innerHeight <= 0) return false;
+    if (typeof el.getBoundingClientRect !== 'function') return false;
+    try {
+      const r = el.getBoundingClientRect();
+      if (!r) return false;
+      return r.bottom > -80 && r.top < win.innerHeight * 1.25 && (r.width > 0 || r.height > 0);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function detectPageLanguage(doc, win) {
+    if (!doc) return { htmlLang: '', sample: '' };
+    let htmlLang = '';
+    try {
+      const root = doc.documentElement;
+      if (root) {
+        htmlLang = String((root.getAttribute && root.getAttribute('lang')) || root.lang || '').trim();
+      }
+      if (!htmlLang && typeof doc.querySelector === 'function') {
+        const metaLang = doc.querySelector('meta[http-equiv="content-language" i], meta[name="language" i], meta[property="og:locale" i]');
+        if (metaLang && metaLang.getAttribute) {
+          htmlLang = String(metaLang.getAttribute('content') || '').split(',')[0].trim();
+        }
+      }
+    } catch (_) {}
+
+    const chunks = [];
+    let chars = 0;
+    const LIMIT = 550;
+    const pushText = (raw) => {
+      if (!raw || chars >= LIMIT) return;
+      const clean = String(raw).replace(/\s+/g, ' ').trim();
+      if (clean.length < 3 || /^[\d\s.,:;!?/%+\-–—()[\]{}]+$/.test(clean)) return;
+      const slice = clean.slice(0, LIMIT - chars);
+      chunks.push(slice);
+      chars += slice.length + 1;
+    };
+
+    try { if (doc.title) pushText(doc.title); } catch (_) {}
+
+    const body = doc.body || doc.documentElement;
+    if (body && chars < LIMIT) {
+      const pending = [body];
+      let visited = 0;
+      while (pending.length && chars < LIMIT && visited < 1500) {
+        const node = pending.pop();
+        visited++;
+        if (node.nodeType === 1) {
+          if (isSkippedElement(node) || !isVisible(node, win)) continue;
+          const children = node.childNodes || [];
+          for (let i = children.length - 1; i >= 0; i--) pending.push(children[i]);
+          continue;
+        }
+        if (node.nodeType === 3 && node.parentElement) {
+          pushText(node.nodeValue);
+        }
+      }
+    }
+    return { htmlLang, sample: chunks.join(' ').trim() };
+  }
+
   function createPageTranslator(doc, win) {
     const state = {
       records: [],
@@ -80,7 +143,9 @@
       state.records = [];
       state.pieces = [];
       const body = doc && (doc.body || doc.documentElement);
-      const segments = [];
+      const viewportEnabled = !!(win && typeof win.innerHeight === 'number' && win.innerHeight > 0);
+      const inViewCandidates = [];
+      const offViewCandidates = [];
       let totalEligible = 0;
       const pending = body ? [body] : [];
       while (pending.length) {
@@ -101,10 +166,21 @@
         }
         const parts = splitText(trimmed);
         totalEligible += parts.length;
-        if (segments.length + parts.length > MAX_SEGMENTS) continue;
-        const record = { node, raw, parts, translated: null, remaining: parts.length };
+        const entry = { node, raw, parts };
+        if (viewportEnabled && isInViewport(node.parentElement, win)) {
+          inViewCandidates.push(entry);
+        } else {
+          offViewCandidates.push(entry);
+        }
+      }
+
+      const ordered = inViewCandidates.length ? inViewCandidates.concat(offViewCandidates) : offViewCandidates;
+      const segments = [];
+      for (const entry of ordered) {
+        if (segments.length + entry.parts.length > MAX_SEGMENTS) continue;
+        const record = { node: entry.node, raw: entry.raw, parts: entry.parts, translated: null, remaining: entry.parts.length };
         state.records.push(record);
-        for (const part of parts) {
+        for (const part of entry.parts) {
           segments.push({ i: state.pieces.length, t: part.text });
           state.pieces.push({ record, part });
         }
@@ -165,14 +241,16 @@
       extractSegmentsWithMeta,
       applyTranslations,
       restore,
+      detectLanguage: () => detectPageLanguage(doc, win),
       isTranslated: () => state.translated,
       generation: () => state.generation
     };
   }
 
   if (typeof module !== 'undefined' && module.exports) {
-    module.exports = { createPageTranslator, MAX_SEGMENTS };
+    module.exports = { createPageTranslator, detectPageLanguage, MAX_SEGMENTS };
   } else if (root) {
     root.__nexoCreatePageTranslator = createPageTranslator;
+    root.__nexoDetectPageLanguage = detectPageLanguage;
   }
 })(typeof globalThis !== 'undefined' ? globalThis : this);

@@ -72,4 +72,24 @@ class NexoFlowV4RegressionTest {
             assertTrue(mode.label.isNotBlank())
         }
     }
+
+    @Test fun translateBannerInflatesInsideTopOverlayHiddenByDefaultWithAccessibleControls() {
+        val controller = Robolectric.buildActivity(android.app.Activity::class.java).setup()
+        val activity = controller.get()
+        val root = activity.layoutInflater.inflate(R.layout.activity_main, null)
+        val topOverlay = root.findViewById<android.view.ViewGroup>(R.id.topOverlay)
+        val banner = root.findViewById<View>(R.id.translateBanner)
+        assertNotNull("La píldora flotante de traducción debe existir en topOverlay", banner)
+        assertTrue(banner.parent === topOverlay)
+        assertEquals(View.GONE, banner.visibility)
+        assertNotNull(root.findViewById<View>(R.id.translateBannerText))
+        assertNotNull(root.findViewById<View>(R.id.translateBannerAction))
+        val options = root.findViewById<ImageButton>(R.id.translateBannerOptions)
+        val dismiss = root.findViewById<ImageButton>(R.id.translateBannerDismiss)
+        assertNotNull(options)
+        assertNotNull(dismiss)
+        assertTrue(options.contentDescription.toString().isNotBlank())
+        assertTrue(dismiss.contentDescription.toString().isNotBlank())
+        controller.pause().stop().destroy()
+    }
 }
