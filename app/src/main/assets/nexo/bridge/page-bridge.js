@@ -1062,6 +1062,18 @@
   const hiddenBoxes = new Set();
   let domStyle = null;
 
+  const CJK_UNSPACED = /[\u3000-\u30FF\u3400-\u4DBF\u4E00-\u9FFF\uFF01-\uFF1F\uFF65-\uFF9F\u0E00-\u0E7F]/;
+
+  function joinDomParts(parts) {
+    let out = "";
+    for (const part of parts) {
+      if (!out) { out = part; continue; }
+      const noSpace = CJK_UNSPACED.test(out[out.length - 1]) && CJK_UNSPACED.test(part[0]);
+      out += noSpace ? part : " " + part;
+    }
+    return out;
+  }
+
   /** Texto visible; null si el reproductor no tiene elementos de subtítulos. */
   function domCaptionText() {
     let nodes;
@@ -1072,7 +1084,7 @@
       const text = String(node.textContent || "").replace(/\s+/g, " ").trim();
       if (text && !parts.includes(text)) parts.push(text);
     }
-    return parts.join(" ").slice(0, 400);
+    return joinDomParts(parts).slice(0, 400);
   }
 
   /** Nexo dibuja el texto: el del sitio se vuelve transparente para no duplicarlo. */

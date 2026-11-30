@@ -129,11 +129,14 @@ object PlaybackPcm {
 
         fun apply(bytes: ByteArray, size: Int = bytes.size) {
             val peak = peak(bytes, size)
-            if (peak > floor) {
-                val wanted = (target.toFloat() / peak).coerceIn(1f, maxGain)
-                // Baja al momento (evita recortes); sube un 15 % por bloque como mucho.
-                gain = if (wanted < gain) wanted else minOf(wanted, gain * 1.15f)
+            if (peak <= floor) {
+                // Sin voz sobre el umbral: soltar la ganancia poco a poco y jamás amplificar ruido de fondo.
+                if (gain > 1f) gain = maxOf(1f, gain * 0.85f)
+                return
             }
+            val wanted = (target.toFloat() / peak).coerceIn(1f, maxGain)
+            // Baja al momento (evita recortes); sube un 15 % por bloque como mucho.
+            gain = if (wanted < gain) wanted else minOf(wanted, gain * 1.15f)
             if (gain <= 1.001f) return
             var i = 0
             while (i + 1 < size) {

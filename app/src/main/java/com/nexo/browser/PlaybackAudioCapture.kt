@@ -307,7 +307,7 @@ class PlaybackCaptureService : Service() {
                 // Bloques de 100 ms en el formato nativo del mezclador, remuestreados a 16 kHz mono PCM16.
                 val rawChunkBytes = (spec.sampleRate / 10) * spec.channels * 2
                 val buffer = ByteArray(rawChunkBytes)
-                val gain = PlaybackPcm.Gain(target = 16000, maxGain = 12f, floor = 48)
+                val gain = PlaybackPcm.Gain(target = 14000, maxGain = 6f, floor = 140)
                 val queued = java.util.concurrent.atomic.AtomicInteger()
                 var signal = false
                 var playingSilenceMs = 0L
@@ -338,9 +338,9 @@ class PlaybackCaptureService : Service() {
                         }
                         val heard = PlaybackPcm.hasWeakSignal(pcm16k, floor = 24)
                         signal = signal || heard
-                        if (chunkPeak > 16) gain.apply(pcm16k)
-                        // Cola acotada: con el hilo principal ocupado se descarta audio en vez de acumularlo.
-                        if (queued.incrementAndGet() > 80) queued.decrementAndGet()
+                        gain.apply(pcm16k)
+                        // Cola acotada (~1,2 s): evita arrastrar retraso si el hilo principal se ocupa.
+                        if (queued.incrementAndGet() > 12) queued.decrementAndGet()
                         else main.post {
                             queued.decrementAndGet()
                             if (running && LiveCaptions.matchesCapture(grant.session, grant.token)) {

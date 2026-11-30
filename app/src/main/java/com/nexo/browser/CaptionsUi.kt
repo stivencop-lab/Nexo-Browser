@@ -361,6 +361,9 @@ object CaptionsUi {
                     renderSource(); onChange()
                 }
             }))
+            if (BrowserPrefs.captionLanguage(activity) == "multi") {
+                sourceRow.addView(NexoUi.note(activity, "Automático cubre 10 idiomas principales. Si el video tiene música o es en japonés/coreano, elegir el idioma exacto mejora la precisión."))
+            }
         }
         // Tarjeta de estado en vivo + medidor de señal de audio (Nexo UI 5.0)
         val p = ThemeManager.palette(activity)

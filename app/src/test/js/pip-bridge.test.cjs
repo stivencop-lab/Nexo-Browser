@@ -768,3 +768,16 @@ test('YouTube caption activation falls back to cc module when captions module is
   await flush(); await flush();
   assert.ok(calls.some(c => c[0] === 'cc' && c[1] === 'track' && c[2].languageCode === 'en'), 'selects track on cc module');
 });
+
+test('Japanese YouTube DOM caption segments join without artificial spaces', async () => {
+  const h = harness();
+  h.video();
+  const s1 = new h.Element(h.body); s1.textContent = '今日';
+  const s2 = new h.Element(h.body); s2.textContent = 'は';
+  const s3 = new h.Element(h.body); s3.textContent = 'いい天気です';
+  h.document.querySelectorAll = sel => (sel.includes('.ytp-caption-segment') ? [s1, s2, s3] : []);
+  h.captions(true, false);
+  await flush(); await flush();
+  const texts = h.reports.filter(m => m.type === 'captions_text').map(m => m.text);
+  assert.equal(texts[0], '今日はいい天気です');
+});
