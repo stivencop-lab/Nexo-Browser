@@ -2,7 +2,9 @@
 
 Cambios visibles de cada versión de Nexo Browser. Los APK firmados y sus sumas SHA-256 están en [Releases](https://github.com/stivencop-lab/Nexo-Browser/releases).
 
-## Sin publicar
+## [0.40.4] · 2026-11-30
+
+`versionCode 84` · Chromium 158 · Cefrium 0.22.0
 
 ### Subtítulos en vivo
 
@@ -47,5 +49,6 @@ Cambios visibles de cada versión de Nexo Browser. Los APK firmados y sus sumas 
 
 Las notas de versiones anteriores están en cada [release de GitHub](https://github.com/stivencop-lab/Nexo-Browser/releases) y en la documentación histórica: [v0.29.0](docs/VERSION-0.29.0.md), [v0.28.0](docs/VERSION-0.28.0.md) y las [auditorías](docs/README.md#historial).
 
+[0.40.4]: https://github.com/stivencop-lab/Nexo-Browser/releases/tag/v0.40.4
 [0.40.3]: https://github.com/stivencop-lab/Nexo-Browser/releases/tag/v0.40.3
 [0.40.2]: https://github.com/stivencop-lab/Nexo-Browser/releases/tag/v0.40.2

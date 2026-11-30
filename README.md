@@ -14,7 +14,7 @@
 
 <br /><br />
 
-<a href="#descargar"><img src="https://img.shields.io/badge/Descargar%20para%20Android-v0.40.3-2563EB?style=for-the-badge&logo=android&logoColor=white&labelColor=1F232E" alt="Descargar Nexo Browser v0.40.3 para Android" /></a>
+<a href="#descargar"><img src="https://img.shields.io/badge/Descargar%20para%20Android-v0.40.4-2563EB?style=for-the-badge&logo=android&logoColor=white&labelColor=1F232E" alt="Descargar Nexo Browser v0.40.4 para Android" /></a>
 
 <br /><br />
 
@@ -22,7 +22,7 @@
 Sin Google Play Services, sin analítica, sin cuentas.
 
 <a href="#descargar">Descargar</a> ·
-<a href="#novedades-en-v0403">Novedades</a> ·
+<a href="#novedades-en-v0404">Novedades</a> ·
 <a href="#funciones">Funciones</a> ·
 <a href="#primeros-pasos">Primeros pasos</a> ·
 <a href="#privacidad-y-seguridad">Privacidad</a> ·
@@ -43,14 +43,14 @@ Sin Google Play Services, sin analítica, sin cuentas.
 
 ## Descargar
 
-**Nexo Browser v0.40.3** · Android 10 o posterior · teléfonos ARM
+**Nexo Browser v0.40.4** · Android 10 o posterior · teléfonos ARM
 
 | Tu teléfono | APK firmado | Tamaño aprox. |
 | --- | --- | ---: |
-| **64 bits**: casi todos los teléfonos actuales | [Nexo-v0.40.3-arm64-v8a.apk](https://github.com/stivencop-lab/Nexo-Browser/releases/download/v0.40.3/Nexo-v0.40.3-arm64-v8a.apk) | 115 MiB |
-| **32 bits**: teléfonos antiguos o de gama de entrada | [Nexo-v0.40.3-armeabi-v7a.apk](https://github.com/stivencop-lab/Nexo-Browser/releases/download/v0.40.3/Nexo-v0.40.3-armeabi-v7a.apk) | 88 MiB |
+| **64 bits**: casi todos los teléfonos actuales | [Nexo-v0.40.4-arm64-v8a.apk](https://github.com/stivencop-lab/Nexo-Browser/releases/download/v0.40.4/Nexo-v0.40.4-arm64-v8a.apk) | 115 MiB |
+| **32 bits**: teléfonos antiguos o de gama de entrada | [Nexo-v0.40.4-armeabi-v7a.apk](https://github.com/stivencop-lab/Nexo-Browser/releases/download/v0.40.4/Nexo-v0.40.4-armeabi-v7a.apk) | 88 MiB |
 
-[Notas de la versión](https://github.com/stivencop-lab/Nexo-Browser/releases/tag/v0.40.3) · [SHA256SUMS.txt](https://github.com/stivencop-lab/Nexo-Browser/releases/download/v0.40.3/SHA256SUMS.txt) · [Todas las versiones](https://github.com/stivencop-lab/Nexo-Browser/releases)
+[Notas de la versión](https://github.com/stivencop-lab/Nexo-Browser/releases/tag/v0.40.4) · [SHA256SUMS.txt](https://github.com/stivencop-lab/Nexo-Browser/releases/download/v0.40.4/SHA256SUMS.txt) · [Todas las versiones](https://github.com/stivencop-lab/Nexo-Browser/releases)
 
 - **¿No sabes cuál elegir?** Descarga el de 64 bits. Si Android dice que la app no es compatible con tu teléfono, usa el de 32 bits.
 - **Primera instalación.** Android te pedirá permitir la instalación desde el navegador o el gestor de archivos que abra el APK.
@@ -75,13 +75,13 @@ Android solo actualiza encima si el APK tiene el mismo paquete (`com.nexo.browse
 
 </details>
 
-## Novedades en v0.40.3
+## Novedades en v0.40.4
 
-- **Las descargas ya no se pierden en segundo plano.** Una pestaña que está descargando ya no se cierra para liberar memoria. Si una descarga se interrumpe por otro motivo, Nexo lo avisa.
-- **Descargas privadas.** Al cerrar la última pestaña privada o Burner, Nexo pregunta si guardar sus archivos en Descargas o borrarlos.
-- **Enlaces a una sección de la página.** Ya no cierran **Buscar en la página** ni cancelan un permiso pendiente.
-- **Solo HTTPS y red local.** Los routers, NAS y servidores locales se abren sin forzar `https://`.
-- **Más fluido.** Favoritos, historial y la pantalla Descargas ya no hacen trabajo innecesario en la interfaz, y volver a la app es más ligero.
+- **Subtítulos traducidos que se entienden.** Nexo traduce frases completas en lugar de trozos sueltos de tres o cuatro palabras.
+- **Sin mezclar idiomas.** Mientras una frase sigue en curso, se ve su traducción provisional entera; ya no aparecen líneas medio traducidas.
+- **Mejor transcripción.** El modelo nova-3 de Deepgram se usa en todos los idiomas, también en español, portugués o francés.
+
+La v0.40.3 corrigió las descargas en segundo plano y las privadas, los enlaces a secciones, Solo HTTPS en la red local y el rendimiento de favoritos e historial.
 
 [Registro de cambios completo](CHANGELOG.md)
 
