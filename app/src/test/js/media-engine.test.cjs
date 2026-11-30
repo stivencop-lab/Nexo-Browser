@@ -96,16 +96,17 @@ function harness() {
   return { addVideo, tick, reports, send: msg => onMessage(msg) };
 }
 
-test('video_state reports playback rate, drm status, and textTracks presence within bridge limits', () => {
+test('video_state reports playback rate, drm status, muted, and textTracks presence within bridge limits', () => {
   const h = harness();
-  h.addVideo({ playbackRate: 1.5, mediaKeys: { keySystem: 'com.widevine.alpha' }, textTracks: [{ kind: 'subtitles' }] });
+  h.addVideo({ playbackRate: 1.5, muted: true, mediaKeys: { keySystem: 'com.widevine.alpha' }, textTracks: [{ kind: 'subtitles' }] });
   h.tick(300);
   const state = h.reports.find(r => r.type === 'video_state');
   assert.ok(state);
   assert.equal(state.rate, 1.5);
   assert.equal(state.drm, true);
   assert.equal(state.tracks, true);
-  assert.ok(Object.keys(state).length <= 16, 'video_state must stay within BridgeLimits.MAX_KEYS');
+  assert.equal(state.muted, true);
+  assert.ok(Object.keys(state).length <= 20, 'video_state must stay within BridgeLimits.MAX_KEYS (20)');
 });
 
 test('media_command set_speed and seek_relative clamp bounds and update video cleanly', () => {

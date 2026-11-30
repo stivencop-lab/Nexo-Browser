@@ -82,6 +82,11 @@ object LiveCaptions {
         var triedFallback = false
         val reconnectBudget = CaptionReconnectBudget()
         var language = "multi"
+        var detectedLanguage: String? = null
+        var lastSpeechStartedAt = 0L
+        var lastConfirmedSpeechAt = 0L
+        var ignoreAudioResultsUntilMs = 0L
+        val loopGuard = CaptionProtocol.HallucinationLoopGuard()
         var appliedTarget = ""
         var appliedProvider = ""
         var separateSpeakers = false
@@ -152,8 +157,9 @@ object LiveCaptions {
     }
 
     private const val MAX_SOCKET_QUEUE = 256L * 1024L
-    private const val MAX_DEVICE_PREOPEN_CHUNKS = 30
-    private const val MAX_PAGE_PREOPEN_CHUNKS = 80
+    // Mantener el búfer previo a la conexión acotado (~1 s PCM / ~2,5 s WebM) evita arrancar desfasado.
+    private const val MAX_DEVICE_PREOPEN_CHUNKS = 10
+    private const val MAX_PAGE_PREOPEN_CHUNKS = 20
     private const val MAX_CUES = 3000
     private const val GOOGLE_USER_AGENT =
         "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
@@ -327,6 +333,35 @@ object LiveCaptions {
     /** Idioma preferido del video (para elegir la pista del reproductor). */
     fun language(session: EngineSession): String = active[session]?.language ?: "multi"
 
+    /** Idioma detectado en el flujo actual (p. ej. `"ja"`), o null si aún no se determinó. */
+    fun detectedLanguage(session: EngineSession?): String? = session?.let { active[it]?.detectedLanguage }
+
+    /**
+     * El usuario adelantó, retrocedió o movió la barra de tiempo del video:
+     * borra al instante subtítulos viejos y cancela traducciones en vuelo para no arrastrar desfase.
+     */
+    fun onVideoSeeked(session: EngineSession?) {
+        val stream = session?.let { active[it] } ?: return
+        if (stream.trackMode) return
+        main.post {
+            if (active[session] !== stream) return@post
+            main.removeCallbacksAndMessages(stream)
+            stream.unitWake?.let { main.removeCallbacks(it) }
+            stream.unitWake = null
+            invalidateTranslations(stream)
+            stream.queue.clear()
+            stream.text.clearVisible()
+            stream.dom.reset()
+            stream.loopGuard.reset()
+            stream.lastConfirmedSpeechAt = 0L
+            if (!stream.domMode) {
+                // Descartar ~320 ms de resultados tardíos que venían en tránsito del punto anterior.
+                stream.ignoreAudioResultsUntilMs = SystemClock.uptimeMillis() + 320L
+            }
+            notifyChanged(session)
+        }
+    }
+
     private fun resetSource(stream: Stream) {
         main.removeCallbacksAndMessages(stream)
         stream.unitWake?.let { main.removeCallbacks(it) }
@@ -334,6 +369,11 @@ object LiveCaptions {
         invalidateTranslations(stream)
         stream.trackMode = false
         stream.domMode = false
+        stream.detectedLanguage = null
+        stream.lastSpeechStartedAt = 0L
+        stream.lastConfirmedSpeechAt = 0L
+        stream.ignoreAudioResultsUntilMs = 0L
+        stream.loopGuard.reset()
         stream.dom.reset()
         stream.text.clear()
         stream.cues.clear()
@@ -363,15 +403,15 @@ object LiveCaptions {
 
     /**
      * Sin espera artificial: si no hay ninguna petición en curso, la frase sale
-     * al momento (solo se agrupan las que llegan juntas en ~0,1 s). Mientras una
+     * al momento (solo se agrupan las que llegan juntas en unas decenas de ms). Mientras una
      * petición está en curso, lo nuevo se acumula y viaja en la siguiente: así
      * hay pocas peticiones sin añadir retraso.
      */
     private fun newBatcher(context: Context): TranslationBatcher =
         when (effectiveProvider(context)) {
-            BrowserPrefs.TRANSLATE_AI -> TranslationBatcher(delayMs = 120, maxChars = 1200, maxLines = 24)
-            BrowserPrefs.TRANSLATE_DEEPL -> TranslationBatcher(delayMs = 60, maxChars = 1500, maxLines = 30)
-            else -> TranslationBatcher(delayMs = 40, maxChars = 900, maxLines = 20)
+            BrowserPrefs.TRANSLATE_AI -> TranslationBatcher(delayMs = 60, maxChars = 1200, maxLines = 24)
+            BrowserPrefs.TRANSLATE_DEEPL -> TranslationBatcher(delayMs = 45, maxChars = 1500, maxLines = 30)
+            else -> TranslationBatcher(delayMs = 25, maxChars = 900, maxLines = 20)
         }
 
     /** DeepL sin clave o sin ese idioma, o IA sin configurar: se usa Google. */
@@ -386,7 +426,40 @@ object LiveCaptions {
         }
     }
 
-    private fun cacheKey(provider: String, target: String, text: String) = provider + "\u0000" + target + "\u0000" + text
+    private fun effectiveSourceLanguage(stream: Stream, sample: String? = null): String? =
+        effectiveSourceLanguage(stream, if (sample != null) listOf(sample) else emptyList())
+
+    private fun effectiveSourceLanguage(stream: Stream, samples: List<String>): String? {
+        if (stream.language != "multi") return CaptionProtocol.normalizeLangCode(stream.language)
+        for (sample in samples) {
+            val fromScript = CaptionProtocol.inferScriptLanguage(sample)
+            if (fromScript != null) {
+                stream.detectedLanguage = fromScript
+                return fromScript
+            }
+        }
+        return stream.detectedLanguage
+    }
+
+    private fun cacheKey(provider: String, source: String?, target: String, text: String): String =
+        provider + "\u0000" + (CaptionProtocol.normalizeLangCode(source) ?: "auto") + "\u0000" + target + "\u0000" + text
+
+    private fun lookupCache(provider: String, source: String?, target: String, text: String): String? {
+        cache[cacheKey(provider, source, target, text)]?.let { return it }
+        val norm = CaptionProtocol.normalizeCacheText(text)
+        if (norm.isNotEmpty() && norm != text) {
+            cache[cacheKey(provider, source, target, norm)]?.let { return it }
+        }
+        return null
+    }
+
+    private fun putCache(provider: String, source: String?, target: String, text: String, translated: String) {
+        cache[cacheKey(provider, source, target, text)] = translated
+        val norm = CaptionProtocol.normalizeCacheText(text)
+        if (norm.isNotEmpty() && norm != text) {
+            cache[cacheKey(provider, source, target, norm)] = translated
+        }
+    }
 
     /**
      * Con traducción activa se abre ya la conexión con Google (solo una petición
@@ -438,6 +511,11 @@ object LiveCaptions {
     fun relisten(context: Context, session: EngineSession?) {
         val stream = session?.let { active[it] } ?: return
         stream.language = BrowserPrefs.captionLanguage(context)
+        stream.detectedLanguage = null
+        stream.lastSpeechStartedAt = 0L
+        stream.lastConfirmedSpeechAt = 0L
+        stream.ignoreAudioResultsUntilMs = 0L
+        stream.loopGuard.reset()
         stream.model = ""
         stream.triedFallback = false
         stream.separateSpeakers = BrowserPrefs.captionSpeakerDetection(context)
@@ -786,9 +864,10 @@ object LiveCaptions {
         if (!stream.domMode) return
         val app = context.applicationContext
         main.removeCallbacksAndMessages(stream)
-        if (raw.isNotBlank()) stream.lastResultAt = System.currentTimeMillis()
-        applyTranscripts(app, stream, stream.dom.update(raw.take(400)))
-        if (raw.isBlank()) {
+        val cleaned = if (raw.isBlank()) "" else CaptionProtocol.cleanTranscriptText(raw.take(400))
+        if (cleaned.isNotBlank()) stream.lastResultAt = System.currentTimeMillis()
+        applyTranscripts(app, stream, stream.dom.update(cleaned))
+        if (cleaned.isBlank()) {
             // El sitio quitó su subtítulo: el de Nexo también se va, un poco después.
             scheduleClear(stream, 2500L)
         } else {
@@ -831,8 +910,11 @@ object LiveCaptions {
             if (stream.cues.size >= MAX_CUES) break
             val item = cues.optJSONObject(i) ?: continue
             val id = item.optInt("i", -1)
-            val text = item.optString("t").trim().take(300)
+            val text = CaptionProtocol.cleanTranscriptText(item.optString("t").trim().take(300))
             if (id < 0 || text.isEmpty()) continue
+            if (stream.detectedLanguage == null) {
+                CaptionProtocol.inferScriptLanguage(text)?.let { stream.detectedLanguage = it }
+            }
             stream.cues[id] = Cue(item.optDouble("s", 0.0), item.optDouble("e", 0.0), text)
         }
         queueAhead(context.applicationContext, stream)
@@ -873,8 +955,18 @@ object LiveCaptions {
         notifyChanged(stream.session)
         val generation = ++stream.generation
         val separateSpeakers = stream.separateSpeakers && !stream.speakerDetectionRejected
-        val url = if (stream.deviceAudio) PlaybackPcm.listenUrl(stream.language, model, separateSpeakers)
-            else CaptionProtocol.listenUrl(stream.language, model, separateSpeakers)
+        // En «Automático», si el título de la pestaña es claramente japonés o coreano,
+        // conectar directo en modo monolingüe mejora la precisión y corta palabras fantasma en música.
+        val listenLang = if (stream.language == "multi") {
+            CaptionProtocol.preferredAutoLanguage(TabManager.tabForSession(stream.session)?.title)
+        } else {
+            stream.language
+        }
+        if (listenLang != "multi" && stream.detectedLanguage == null) {
+            stream.detectedLanguage = CaptionProtocol.normalizeLangCode(listenLang)
+        }
+        val url = if (stream.deviceAudio) PlaybackPcm.listenUrl(listenLang, model, separateSpeakers)
+            else CaptionProtocol.listenUrl(listenLang, model, separateSpeakers)
         val request = Request.Builder()
             .url(url.replaceFirst("wss://", "https://"))
             .header("Authorization", "Token $key")
@@ -908,6 +1000,9 @@ object LiveCaptions {
                             stream.text.onUtteranceEnd(message.lastWordEnd)
                             enqueueUnits(context, stream)
                         }
+                        is CaptionProtocol.StreamMessage.SpeechStarted -> {
+                            stream.lastSpeechStartedAt = System.currentTimeMillis()
+                        }
                         is CaptionProtocol.StreamMessage.Error ->
                             onPageError(context, stream.session, "deepgram", "Deepgram: ${message.description}")
                         is CaptionProtocol.StreamMessage.Result -> onSpeechResult(context, stream, message.transcript)
@@ -919,7 +1014,7 @@ object LiveCaptions {
                 val code = response?.code
                 response?.close()
                 com.nexo.browser.engine.cefrium.EngineDiagnostics.log(
-                    "subtítulos Deepgram fallo: http=${code ?: "red"} (${t.javaClass.simpleName}) modelo=$model lang=${stream.language}"
+                    "subtítulos Deepgram fallo: http=${code ?: "red"} (${t.javaClass.simpleName}) modelo=$model lang=$listenLang"
                 )
                 main.post {
                     if (active[stream.session] !== stream || stream.generation != generation) return@post
@@ -933,7 +1028,7 @@ object LiveCaptions {
                     }
                     // Si el modelo no admite un idioma concreto, reintentar una vez con nova-2
                     // (nova-2 en streaming no admite language=multi).
-                    if (CaptionProtocol.shouldFallbackToNova2(code, model, stream.language, stream.triedFallback)) {
+                    if (CaptionProtocol.shouldFallbackToNova2(code, model, listenLang, stream.triedFallback)) {
                         stream.triedFallback = true
                         stream.model = "nova-2"
                         close(stream)
@@ -949,7 +1044,7 @@ object LiveCaptions {
                         scheduleAudioReconnect(stream, delay)
                         return@post
                     }
-                    val detail = if (code == 400 && stream.language == "multi") {
+                    val detail = if (code == 400 && listenLang == "multi") {
                         "Deepgram rechazó la detección automática (HTTP 400). Elige un idioma concreto en CC (p. ej. Español o English)."
                     } else {
                         CaptionProtocol.errorFor(code)
@@ -982,17 +1077,46 @@ object LiveCaptions {
     }
 
     private fun onSpeechResult(context: Context, stream: Stream, transcript: CaptionProtocol.Transcript) {
-        stream.text.onSpeechTranscript(transcript)
+        if (SystemClock.uptimeMillis() < stream.ignoreAudioResultsUntilMs) return
+        val now = System.currentTimeMillis()
+        // Solo la voz confirmada reciente relaja el filtro (nunca SpeechStarted por percusión ni parciales dudosos).
+        val recentSpeech = stream.lastConfirmedSpeechAt > 0L && now - stream.lastConfirmedSpeechAt < 4_500L
+        val filtered = CaptionProtocol.filterTranscript(transcript, recentSpeech)
+        if (filtered == null) {
+            if (transcript.isFinal && transcript.speechFinal) {
+                stream.text.onSpeechTranscript(transcript.copy(text = "", words = emptyList()))
+                enqueueUnits(context, stream)
+            }
+            return
+        }
+        if (filtered.isFinal && filtered.text.isNotBlank() &&
+            stream.loopGuard.shouldSuppress(filtered.text, filtered.confidence, now)
+        ) {
+            if (filtered.speechFinal) {
+                stream.text.onSpeechTranscript(filtered.copy(text = "", words = emptyList()))
+                enqueueUnits(context, stream)
+            }
+            return
+        }
+        val scriptLang = CaptionProtocol.inferScriptLanguage(filtered.text)
+        val detected = scriptLang ?: filtered.detectedLanguage
+        if (detected != null && (filtered.isFinal || stream.detectedLanguage == null)) {
+            stream.detectedLanguage = detected
+        }
+        stream.text.onSpeechTranscript(filtered)
         // Una pausa sin texto también puede cerrar la frase en curso.
         enqueueUnits(context, stream)
-        if (transcript.text.isBlank()) return
+        if (filtered.text.isBlank()) return
         if (!stream.measuredFirstResult && stream.firstAudioAt >= 0L) {
             lastFirstTranscriptMs = SystemClock.elapsedRealtime() - stream.firstAudioAt
             stream.measuredFirstResult = true
         }
-        stream.lastResultAt = System.currentTimeMillis()
+        stream.lastResultAt = now
+        if (filtered.isFinal && (filtered.confidence >= 0.72 || CaptionProtocol.effectiveWordCount(filtered.text) >= 3)) {
+            stream.lastConfirmedSpeechAt = now
+        }
         stream.message = null
-        stream.reconnectBudget.onTranscript(transcript.text)
+        stream.reconnectBudget.onTranscript(filtered.text)
         if (stream.text.draftText.isNotBlank()) speculate(context, stream)
         scheduleClear(stream, clearDelay(context))
         notifyChanged(stream.session)
@@ -1143,14 +1267,19 @@ object LiveCaptions {
     private fun enqueueUnit(context: Context, stream: Stream, unit: CaptionText.Unit) {
         if (!translating(context)) return
         val target = BrowserPrefs.captionTranslateTo(context)
+        val source = effectiveSourceLanguage(stream, unit.text)
+        if (CaptionProtocol.sameLanguage(source, target)) {
+            stream.text.setTranslation(unit.id, unit.text)
+            return
+        }
         val provider = effectiveProvider(context)
-        cache[cacheKey(provider, target, unit.text)]?.let {
+        lookupCache(provider, source, target, unit.text)?.let {
             stream.text.setTranslation(unit.id, it)
             return
         }
         // Con IA: lo que Google ya tradujo de esta frase se muestra mientras responde el modelo.
         if (provider == BrowserPrefs.TRANSLATE_AI) {
-            cache[cacheKey(BrowserPrefs.TRANSLATE_GOOGLE, target, unit.text)]?.let {
+            lookupCache(BrowserPrefs.TRANSLATE_GOOGLE, source, target, unit.text)?.let {
                 stream.text.setTranslation(unit.id, it, provisional = true)
             }
         }
@@ -1161,7 +1290,7 @@ object LiveCaptions {
     /**
      * Traducción anticipada del texto provisional con Google (rápido y sin
      * clave): casi siempre coincide con la frase final, que entonces aparece
-     * traducida al instante. Como mucho una petición cada 0,7 s.
+     * traducida al instante.
      */
     private fun speculate(context: Context, stream: Stream) {
         if (!translating(context) || stream.speculating) return
@@ -1169,16 +1298,18 @@ object LiveCaptions {
         // el último trozo: así la traducción anticipada tiene sentido completo.
         val interim = stream.text.draftText
         val now = SystemClock.uptimeMillis()
-        // El texto del reproductor ya es definitivo: vale la pena traducirlo antes y aunque sea corto.
-        // Menos espera: con frases a medias ya se adelanta la traducción (se corrige al llegar la final).
-        // Con cualquier servicio (también DeepL e IA) Google adelanta una traducción provisional
-        // de la frase a medias; el servicio elegido da la definitiva. Así casi nunca se ve el
-        // idioma original antes que la traducción.
-        val minLength = if (stream.domMode) 2 else 10
-        val interval = if (stream.domMode) 250L else 300L
+        // En japonés esperar al menos 5 caracteres (o cierre de frase) para no traducir sujetos sin verbo.
+        val minLength = when {
+            stream.domMode -> 2
+            CaptionProtocol.containsUnspacedScript(interim) -> 5
+            else -> 8
+        }
+        val interval = if (stream.domMode) 240L else 280L
         if (interim.length < minLength || now - stream.lastSpeculation < interval || now < stream.speculateBackoffUntil) return
         val target = BrowserPrefs.captionTranslateTo(context)
-        cache[cacheKey(BrowserPrefs.TRANSLATE_GOOGLE, target, interim)]?.let {
+        val source = effectiveSourceLanguage(stream, interim)
+        if (CaptionProtocol.sameLanguage(source, target)) return
+        lookupCache(BrowserPrefs.TRANSLATE_GOOGLE, source, target, interim)?.let {
             stream.text.setDraftTranslation(interim, it)
             return
         }
@@ -1186,13 +1317,13 @@ object LiveCaptions {
         stream.lastSpeculation = now
         val generation = stream.translationGeneration
         fast.execute {
-            val translated = runCatching { googleLines(stream, generation, listOf(interim), target)?.firstOrNull() }.getOrNull()
+            val translated = runCatching { googleLines(stream, generation, listOf(interim), target, source)?.firstOrNull() }.getOrNull()
             main.post {
                 if (active[stream.session] !== stream || stream.translationGeneration != generation) return@post
                 stream.speculating = false
                 // Google limitó o falló: unos segundos sin anticipar (la traducción final sigue).
                 if (translated.isNullOrBlank()) { stream.speculateBackoffUntil = SystemClock.uptimeMillis() + 3000L; return@post }
-                cache[cacheKey(BrowserPrefs.TRANSLATE_GOOGLE, target, interim)] = translated
+                putCache(BrowserPrefs.TRANSLATE_GOOGLE, source, target, interim, translated)
                 stream.text.setDraftTranslation(interim, translated)
                 notifyChanged(stream.session)
                 // La frase siguió creciendo mientras se traducía: adelantar también lo nuevo.
@@ -1216,8 +1347,9 @@ object LiveCaptions {
             .sortedBy { it.value.start }
             .take(stream.batcher.capacity)
         val provider = effectiveProvider(context)
+        val trackSource = effectiveSourceLanguage(stream)
         for ((id, cue) in ordered) {
-            cache[cacheKey(provider, target, cue.text)]?.let { cue.translated = it } ?: run {
+            lookupCache(provider, trackSource, target, cue.text)?.let { cue.translated = it } ?: run {
                 stream.bulkQueued += id
                 stream.batcher.add(TranslationBatcher.Item(id.toLong(), cue.text), 0L)
             }
@@ -1226,6 +1358,10 @@ object LiveCaptions {
     }
 
     private fun pump(context: Context, stream: Stream) {
+        if (!stream.trackMode) {
+            // Descartar frases que ya salieron de pantalla para no retrasar los subtítulos actuales.
+            stream.batcher.retain { stream.text.hasUnit(it.id) }
+        }
         val now = SystemClock.uptimeMillis()
         val batch = stream.batcher.take(now)
         if (batch == null) {
@@ -1244,18 +1380,19 @@ object LiveCaptions {
         stream.batchWake = null
         val target = BrowserPrefs.captionTranslateTo(context)
         val provider = effectiveProvider(context)
+        val lines = batch.map { it.text }
+        val source = effectiveSourceLanguage(stream, lines)
         val textContext = if (stream.trackMode) emptyList() else stream.text.context()
         val generation = stream.translationGeneration
-        val lines = batch.map { it.text }
         // Respaldo rápido: con IA en vivo, Google muestra una traducción mientras el modelo responde.
         if (provider == BrowserPrefs.TRANSLATE_AI && !stream.trackMode) {
             fast.execute {
-                val quick = runCatching { googleLines(stream, generation, lines, target) }.getOrNull() ?: return@execute
+                val quick = runCatching { googleLines(stream, generation, lines, target, source) }.getOrNull() ?: return@execute
                 main.post {
                     if (active[stream.session] !== stream || stream.translationGeneration != generation) return@post
                     batch.forEachIndexed { index, item ->
                         val text = quick.getOrNull(index)?.takeIf { it.isNotBlank() } ?: return@forEachIndexed
-                        cache[cacheKey(BrowserPrefs.TRANSLATE_GOOGLE, target, item.text)] = text
+                        putCache(BrowserPrefs.TRANSLATE_GOOGLE, source, target, item.text, text)
                         stream.text.setTranslation(item.id, text, provisional = true)
                     }
                     notifyChanged(stream.session)
@@ -1263,7 +1400,7 @@ object LiveCaptions {
             }
         }
         io.execute {
-            val result = runCatching { translateBatch(context, stream, generation, provider, lines, target, textContext) }.getOrNull()
+            val result = runCatching { translateBatch(context, stream, generation, provider, lines, target, textContext, source) }.getOrNull()
             main.post {
                 if (stream.translationGeneration == generation) stream.batcher.done()
                 if (active[stream.session] !== stream || stream.translationGeneration != generation) return@post
@@ -1272,7 +1409,7 @@ object LiveCaptions {
                 else if (stream.message?.startsWith("No se pudo traducir") == true) stream.message = null
                 batch.forEachIndexed { index, item ->
                     val translated = result?.getOrNull(index)?.takeIf { it.isNotBlank() }
-                    if (translated != null) cache[cacheKey(provider, target, item.text)] = translated
+                    if (translated != null) putCache(provider, source, target, item.text, translated)
                     if (stream.trackMode) {
                         val cue = stream.cues[item.id.toInt()] ?: return@forEachIndexed
                         if (translated == null && ++cue.failures < 3) {
@@ -1309,12 +1446,20 @@ object LiveCaptions {
      * vez de dejar todas esas líneas sin traducir. Las peticiones se cancelan
      * al cambiar de idioma o apagar los subtítulos.
      */
-    private fun googleLines(stream: Stream, generation: Int, lines: List<String>, target: String, depth: Int = 0): List<String>? {
+    private fun googleLines(
+        stream: Stream,
+        generation: Int,
+        lines: List<String>,
+        target: String,
+        source: String? = null,
+        depth: Int = 0
+    ): List<String>? {
         val form = "application/x-www-form-urlencoded".toMediaType()
+        val baseUrl = CaptionProtocol.googleBatchUrl(source)
         val body = CaptionProtocol.googleBatchBody(lines, target)
         // GET para lo habitual (frases cortas); POST solo si la dirección quedaría demasiado larga.
-        val builder = if (body.length < 1800) Request.Builder().url(CaptionProtocol.GOOGLE_BATCH_URL + "&" + body)
-        else Request.Builder().url(CaptionProtocol.GOOGLE_BATCH_URL).post(body.toRequestBody(form))
+        val builder = if (body.length < 1800) Request.Builder().url("$baseUrl&$body")
+        else Request.Builder().url(baseUrl).post(body.toRequestBody(form))
         val request = builder
             .header("User-Agent", GOOGLE_USER_AGENT)
             .header("Accept", "application/json, text/plain, */*")
@@ -1328,28 +1473,38 @@ object LiveCaptions {
         }
         if (aligned != null || lines.size < 2 || depth >= 3) return aligned
         val half = lines.size / 2
-        val first = googleLines(stream, generation, lines.subList(0, half), target, depth + 1) ?: return null
-        val second = googleLines(stream, generation, lines.subList(half, lines.size), target, depth + 1) ?: return null
+        val first = googleLines(stream, generation, lines.subList(0, half), target, source, depth + 1) ?: return null
+        val second = googleLines(stream, generation, lines.subList(half, lines.size), target, source, depth + 1) ?: return null
         return first + second
     }
 
-    private fun translateBatch(context: Context, stream: Stream, generation: Int, provider: String, lines: List<String>, target: String, textContext: List<String>): List<String>? {
+    private fun translateBatch(
+        context: Context,
+        stream: Stream,
+        generation: Int,
+        provider: String,
+        lines: List<String>,
+        target: String,
+        textContext: List<String>,
+        source: String? = null
+    ): List<String>? {
         val form = "application/x-www-form-urlencoded".toMediaType()
+        val sourceName = CaptionProtocol.normalizeLangCode(source)?.let { CaptionProtocol.LANGUAGE_NAMES[it] }
         return when (provider) {
             BrowserPrefs.TRANSLATE_AI -> raceAi(stream, generation, aiTranslators(context),
-                CaptionProtocol.LANGUAGE_NAMES[target] ?: target, lines, textContext)
+                CaptionProtocol.LANGUAGE_NAMES[target] ?: target, lines, textContext, sourceName)
             BrowserPrefs.TRANSLATE_DEEPL -> {
                 val key = BrowserPrefs.deeplKey(context)
                 if (key.isBlank()) return null
                 val request = Request.Builder().url(CaptionProtocol.deeplEndpoint(key))
                     .header("Authorization", "DeepL-Auth-Key $key")
-                    .post(CaptionProtocol.deeplBatchBody(lines, target).toRequestBody(form))
+                    .post(CaptionProtocol.deeplBatchBody(lines, target, source).toRequestBody(form))
                     .build()
                 withResponse(stream, generation, request) { response ->
                     if (response.isSuccessful) CaptionProtocol.parseDeeplLines(limitedBody(response), lines.size) else null
                 }
             }
-            else -> googleLines(stream, generation, lines, target)
+            else -> googleLines(stream, generation, lines, target, source)
         }
     }
 
@@ -1379,10 +1534,17 @@ object LiveCaptions {
     @Volatile private var lastAiMs = 0L
     private val aiWins = java.util.concurrent.ConcurrentHashMap<String, Int>()
 
-    private fun aiCall(stream: Stream, generation: Int, translator: AiTranslator, targetName: String,
-                       lines: List<String>, textContext: List<String>): okhttp3.Call? {
+    private fun aiCall(
+        stream: Stream,
+        generation: Int,
+        translator: AiTranslator,
+        targetName: String,
+        lines: List<String>,
+        textContext: List<String>,
+        sourceName: String? = null
+    ): okhttp3.Call? {
         val request = CaptionProtocol.aiRequest(translator.provider, translator.endpoint, translator.model, translator.key,
-            targetName, lines, textContext)
+            targetName, lines, textContext, sourceName)
         // Una clave nunca viaja sin cifrar (salvo a un servidor del propio teléfono).
         if (!CaptionProtocol.isSafeKeyedEndpoint(request.url)) return null
         val builder = Request.Builder().url(request.url).post(request.body.toRequestBody("application/json".toMediaType()))
@@ -1399,13 +1561,20 @@ object LiveCaptions {
      * otro. Así el subtítulo sale con el más rápido en cada momento y una caída
      * de un proveedor no deja el video sin traducción.
      */
-    private fun raceAi(stream: Stream, generation: Int, translators: List<AiTranslator>, targetName: String,
-                       lines: List<String>, textContext: List<String>): List<String>? {
+    private fun raceAi(
+        stream: Stream,
+        generation: Int,
+        translators: List<AiTranslator>,
+        targetName: String,
+        lines: List<String>,
+        textContext: List<String>,
+        sourceName: String? = null
+    ): List<String>? {
         if (translators.isEmpty()) return null
         val started = SystemClock.uptimeMillis()
         val result = FirstAnswer.race(translators.map { translator ->
             { done: (List<String>?) -> Unit ->
-                aiCall(stream, generation, translator, targetName, lines, textContext)?.let { call ->
+                aiCall(stream, generation, translator, targetName, lines, textContext, sourceName)?.let { call ->
                     call.enqueue(object : okhttp3.Callback {
                         override fun onFailure(call: okhttp3.Call, e: java.io.IOException) { stream.calls.remove(call); done(null) }
                         override fun onResponse(call: okhttp3.Call, response: Response) {

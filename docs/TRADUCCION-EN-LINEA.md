@@ -1,6 +1,6 @@
 # Traducción dentro de la página
 
-> **Estado actual (Chromium/Cefrium, v0.32.0+):** Desde la migración a Chromium embebido (Cefrium), la traducción completa de páginas ya **no** usa `TranslationsController` de GeckoView. Ahora la implementa `TranslatorManager.kt` + `app/src/main/assets/nexo/page-translator.js`: extrae bloques de texto visibles del DOM (excluyendo scripts, código, formularios y `.notranslate`), traduce en lotes mediante los proveedores configurados en `CaptionProtocol` (Google sin clave, DeepL o IA) y permite restaurar el texto original sin recargar la página.
+> **Estado actual (Chromium/Cefrium, v0.40.5+):** Desde la migración a Chromium embebido (Cefrium), la traducción completa de páginas la implementa `TranslatorManager.kt` + `PageLanguageDetector.kt` + `app/src/main/assets/nexo/page-translator.js`. Al cargar una página en otro idioma (solo pestañas normales y conexión directa; nunca en privadas, Burner ni proxy/Tor), Nexo detecta el idioma en el dispositivo sin red y muestra una píldora flotante **Liquid Glass** en la parte superior con traducción en un toque, botón «Original», cambio de idioma destino (37 idiomas), selector de motor (Google, DeepL o Nexo AI) y reglas por sitio/idioma («Traducir siempre» / «Nunca traducir»). La extracción prioriza primero los bloques visibles en pantalla y excluye scripts, código, formularios y `.notranslate`, con restauración instantánea sin recargar.
 >
 > El texto siguiente se conserva únicamente como referencia histórica de la implementación original en 0.18.0 sobre GeckoView.
 

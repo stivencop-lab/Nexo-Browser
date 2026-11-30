@@ -768,3 +768,69 @@ test('YouTube caption activation falls back to cc module when captions module is
   await flush(); await flush();
   assert.ok(calls.some(c => c[0] === 'cc' && c[1] === 'track' && c[2].languageCode === 'en'), 'selects track on cc module');
 });
+
+test('Japanese YouTube DOM caption segments join without artificial spaces', async () => {
+  const h = harness();
+  h.video();
+  const s1 = new h.Element(h.body); s1.textContent = '今日';
+  const s2 = new h.Element(h.body); s2.textContent = 'は';
+  const s3 = new h.Element(h.body); s3.textContent = 'いい天気です';
+  h.document.querySelectorAll = sel => (sel.includes('.ytp-caption-segment') ? [s1, s2, s3] : []);
+  h.captions(true, false);
+  await flush(); await flush();
+  const texts = h.reports.filter(m => m.type === 'captions_text').map(m => m.text);
+  assert.equal(texts[0], '今日はいい天気です');
+});
+
+test('Reproductor Nexo isolates HTML5 video, hides native page controls, and restores cleanly on exit', () => {
+  const h = harness(), v = h.video();
+  v.tagName = 'VIDEO';
+  v.controls = true;
+  h.message({ type: 'media_command', action: 'set_nexo_player', active: true });
+  assert.equal(h.html.classList.contains('nexo-player-root'), true);
+  assert.equal(v.classList.contains('nexo-player-video'), true);
+  assert.equal(h.wrapper.classList.contains('nexo-player-ancestor'), true);
+  assert.equal(v.controls, false, 'site native controls hidden while Nexo Player is active');
+  h.message({ type: 'media_command', action: 'set_nexo_player', active: false });
+  assert.equal(h.html.classList.contains('nexo-player-root'), false);
+  assert.equal(v.classList.contains('nexo-player-video'), false);
+  assert.equal(h.wrapper.classList.contains('nexo-player-ancestor'), false);
+  assert.equal(v.controls, true, 'original video.controls restored on exit');
+});
+
+test('Reproductor Nexo clears cleanly when transitioning into PiP mode', () => {
+  const h = harness(), v = h.video();
+  v.tagName = 'VIDEO';
+  v.controls = true;
+  h.message({ type: 'media_command', action: 'set_nexo_player', active: true });
+  assert.equal(h.html.classList.contains('nexo-player-root'), true);
+  h.enter(true);
+  assert.equal(h.html.classList.contains('nexo-player-root'), false, 'Nexo Player isolation released on PiP entry');
+  assert.equal(h.html.classList.contains('nexo-pip-root'), true);
+  assert.equal(v.controls, true);
+});
+
+test('media_command set_mute and toggle_mute update video.muted and report muted in video_state', () => {
+  const h = harness(), v = h.video();
+  v.tagName = 'VIDEO';
+  v.muted = false;
+  h.message({ type: 'media_command', action: 'set_mute', muted: true });
+  h.tick(300);
+  assert.equal(v.muted, true);
+  const mutedReport = h.reports.filter(m => m.type === 'video_state').pop();
+  assert.equal(mutedReport.muted, true);
+  h.message({ type: 'media_command', action: 'toggle_mute' });
+  h.tick(300);
+  assert.equal(v.muted, false);
+  const unmutedReport = h.reports.filter(m => m.type === 'video_state').pop();
+  assert.equal(unmutedReport.muted, false);
+});
+
+test('video seeked event notifies captions_seek to flush stale live subtitles immediately', async () => {
+  const audio = audioMocks();
+  const h = harness(audio.extra), v = h.video();
+  h.window.AudioContext = audio.extra.AudioContext;
+  h.captions(true); await flush(); await flush();
+  h.fire('seeked', v);
+  assert.equal(h.reports.some(m => m.type === 'captions_seek'), true);
+});

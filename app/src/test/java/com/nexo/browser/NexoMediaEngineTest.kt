@@ -63,4 +63,25 @@ class NexoMediaEngineTest {
         assertFalse(MediaSitePrefs.SiteConfig(speed = 1.25f).isDefault())
         assertFalse(MediaSitePrefs.SiteConfig(captionOffsetMs = -250).isDefault())
     }
+
+    @Test
+    fun snapshotExtrapolatesPositionAndTracksMutedState() {
+        val playing = NexoMediaEngine.MediaSnapshot(
+            tabId = "t1",
+            present = true,
+            playing = true,
+            playbackRate = 1.5f,
+            currentTimeSec = 10.0,
+            durationSec = 30.0,
+            reportedAtMs = 1_000L,
+            muted = true
+        )
+        assertTrue(playing.muted)
+        assertEquals(13.0, playing.positionNow(3_000L), 0.001)
+        assertEquals(30.0, playing.positionNow(40_000L), 0.001)
+
+        val paused = playing.copy(playing = false, muted = false)
+        assertFalse(paused.muted)
+        assertEquals(10.0, paused.positionNow(9_000L), 0.001)
+    }
 }

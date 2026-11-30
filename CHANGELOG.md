@@ -2,6 +2,34 @@
 
 Cambios visibles de cada versión de Nexo Browser. Los APK firmados y sus sumas SHA-256 están en [Releases](https://github.com/stivencop-lab/Nexo-Browser/releases).
 
+## [0.40.5] · 2026-11-30
+
+`versionCode 85` · Chromium 158 · Cefrium 0.22.0
+
+### Nexo Dark Engine (cero destello blanco)
+
+- **Oscuro desde el primer milisegundo.** El escudo oscuro se inyecta mediante `document.adoptedStyleSheets` (inmune a políticas CSP estrictas y activo antes de que exista `<html>`), junto con `MutationObserver` sobre el nodo raíz y escudo temprano de contenedores antes del primer pintado.
+- **Transición sin parpadeo con Dark Reader.** En el modo profundo, Dark Reader se precarga al inicio y el escudo oscuro solo se retira cuando sus hojas dinámicas están listas.
+- **Lienzo coherente al abrir o cambiar de pestaña.** El pool de procesos en reserva (`SpareRendererPool`), el cambio de pestaña (`MainActivity`) y la navegación (`onLoadStart`) aplican el color de lienzo de Nexo Dark por sitio, y el interruptor por sitio actualiza el motor al momento.
+
+### Traductor moderno de páginas
+
+- **Detección automática y píldora flotante Liquid Glass.** Al cargar una página en otro idioma (solo pestañas normales y conexión directa; nunca en privadas, Burner o proxy/Tor), Nexo detecta el idioma en el dispositivo sin red y muestra arriba una píldora flotante Liquid Glass con traducción en un toque y restauración a «Original».
+- **Hoja de opciones rápidas.** Cambio de idioma destino (37 idiomas), selector de motor (Google, DeepL o Nexo AI) y reglas «Traducir siempre este sitio», «Nunca traducir este sitio» y «Nunca traducir este idioma».
+- **Corrección y velocidad.** El traductor ahora respeta el idioma elegido en **Ajustes › Idioma de traducción** (antes leía la preferencia de subtítulos), prioriza primero el texto visible en pantalla y divide lotes automáticamente si Google desalinea líneas.
+
+### Subtítulos en vivo
+
+- **Japonés y escrituras sin espacios (CJK/tailandés).** Limpieza automática de espacios artificiales de ASR entre caracteres japoneses (`今日 は 学校 に` → `今日は学校に`), agrupación sensible a cláusulas inconclusas (no corta frases SOV tras partículas como `は`/`が`/`て`/`けど`/`じゃ` antes del verbo o negación `ない`), selección automática monolingüe (`ja`/`ko`) en títulos japoneses/coreanos, botón de un toque «Fijar en 日本語» en `CC`, inferencia de idioma en pistas `.vtt`/`.srt` completas (evita traducir kanjis sueltos como chino) y seguimiento DOM sin espacios.
+- **Filtro anti-alucinaciones en música y ruido.** Filtro paso alto vocal en audio PCM (`PlaybackPcm.SpeechFilter` ~185 Hz que atenúa bombos y subgraves antes de Deepgram), ganancia más conservadora (`maxGain = 4.5×`, `floor = 220`), `filler_words=false`, recorte de bordes con confianza `< 0.35`, eliminación de etiquetas musicales embebidas (`[Music]`, `(音楽)`, `♪`), detector de bucles de pares/sílabas (`la la`, `oh yeah oh yeah`) y guardia entre segmentos consecutivos (`HallucinationLoopGuard`), además de basar el contexto reciente solo en voz final confirmada.
+- **Coherencia y sincronización real.** Resincronización instantánea al adelantar, retroceder o mover la barra (`captions_seek` + descarte de 320 ms de cola previa al salto), bloques PCM más ágiles (60 ms, cola acotada a 600 ms), caché tolerante a puntuación final (0 ms al confirmar borradores), guardia anti-congelamiento de traducciones anticipadas viejas, TTL en vivo de 3,2 s y descarte de líneas que ya salieron de pantalla.
+
+### Reproductor nativo HTML5 (Reproductor Nexo)
+
+- **Sustitución en un toque del reproductor web.** Nuevo botón flotante **Reproductor** junto a `CC` y `Mini` (más acceso directo **Reproductor Nexo** en pantalla completa y opción «Usar Reproductor Nexo en pantalla completa» en el panel multimedia) que aísla el video HTML5 o `<iframe>` sobre negro puro con hojas CSP-proof (`pip.css`) sin romper MSE, HLS ni la sesión del sitio.
+- **Interfaz de cine completa.** Degradados cinematográficos superior e inferior, controles centrales **-10 s / Play-Pause / +10 s** (ajustables al paso de salto por sitio), **barra de progreso interactiva** (`CinemaSeekBar`) con tramo en búfer y burbuja de vista previa temporal al arrastrar, silencio, repetición en bucle, subtítulos (`CC`), `Mini` (PiP), velocidad, ajuste de imagen, giro, bloqueo y cambio instantáneo al reproductor web.
+- **Gestos y ergonomía.** Conserva doble toque lateral, brillo/volumen vertical, búsqueda horizontal y 2× al mantener pulsado; en modo Reproductor Nexo ningún toque accidental se filtra a anuncios o capas ocultas del sitio y respeta recortes de cámara (`displayCutout`).
+
 ## [0.40.4] · 2026-11-30
 
 `versionCode 84` · Chromium 158 · Cefrium 0.22.0
@@ -49,6 +77,7 @@ Cambios visibles de cada versión de Nexo Browser. Los APK firmados y sus sumas 
 
 Las notas de versiones anteriores están en cada [release de GitHub](https://github.com/stivencop-lab/Nexo-Browser/releases) y en la documentación histórica: [v0.29.0](docs/VERSION-0.29.0.md), [v0.28.0](docs/VERSION-0.28.0.md) y las [auditorías](docs/README.md#historial).
 
+[0.40.5]: https://github.com/stivencop-lab/Nexo-Browser/releases/tag/v0.40.5
 [0.40.4]: https://github.com/stivencop-lab/Nexo-Browser/releases/tag/v0.40.4
 [0.40.3]: https://github.com/stivencop-lab/Nexo-Browser/releases/tag/v0.40.3
 [0.40.2]: https://github.com/stivencop-lab/Nexo-Browser/releases/tag/v0.40.2

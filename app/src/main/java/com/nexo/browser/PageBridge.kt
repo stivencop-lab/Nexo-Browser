@@ -179,7 +179,8 @@ object PageBridge {
                 drmProtected = json.optBoolean("drm", false),
                 hasTextTracks = json.optBoolean("tracks", false),
                 loop = json.optBoolean("loop", false),
-                bufferedAheadSec = json.optDouble("buffered", 0.0)
+                bufferedAheadSec = json.optDouble("buffered", 0.0),
+                muted = json.optBoolean("muted", false)
             )
         }
     }
@@ -259,6 +260,7 @@ object PageBridge {
             "captions_text" -> LiveCaptions.onDomText(context, session, json.optString("text").take(400))
             "captions_cues" -> json.optJSONArray("cues")?.let { LiveCaptions.onCues(context, session, it) }
             "captions_active" -> json.optJSONArray("ids")?.let { LiveCaptions.onActiveCues(context, session, it) }
+            "captions_seek" -> LiveCaptions.onVideoSeeked(session)
         }
     }
 

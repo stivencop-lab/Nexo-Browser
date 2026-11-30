@@ -72,4 +72,85 @@ class NexoFlowV4RegressionTest {
             assertTrue(mode.label.isNotBlank())
         }
     }
+
+    @Test fun translateBannerInflatesInsideTopOverlayHiddenByDefaultWithAccessibleControls() {
+        val controller = Robolectric.buildActivity(android.app.Activity::class.java).setup()
+        val activity = controller.get()
+        val root = activity.layoutInflater.inflate(R.layout.activity_main, null)
+        val topOverlay = root.findViewById<android.view.ViewGroup>(R.id.topOverlay)
+        val banner = root.findViewById<View>(R.id.translateBanner)
+        assertNotNull("La píldora flotante de traducción debe existir en topOverlay", banner)
+        assertTrue(banner.parent === topOverlay)
+        assertEquals(View.GONE, banner.visibility)
+        assertNotNull(root.findViewById<View>(R.id.translateBannerText))
+        assertNotNull(root.findViewById<View>(R.id.translateBannerAction))
+        val options = root.findViewById<ImageButton>(R.id.translateBannerOptions)
+        val dismiss = root.findViewById<ImageButton>(R.id.translateBannerDismiss)
+        assertNotNull(options)
+        assertNotNull(dismiss)
+        assertTrue(options.contentDescription.toString().isNotBlank())
+        assertTrue(dismiss.contentDescription.toString().isNotBlank())
+        controller.pause().stop().destroy()
+    }
+
+    @Test fun playerButtonInflatesInsideVideoChipsHiddenByDefaultWithAccessibleLabel() {
+        val controller = Robolectric.buildActivity(android.app.Activity::class.java).setup()
+        val activity = controller.get()
+        val root = activity.layoutInflater.inflate(R.layout.activity_main, null)
+        val videoChips = root.findViewById<android.view.ViewGroup>(R.id.videoChips)
+        val player = root.findViewById<android.widget.Button>(R.id.playerButton)
+        assertNotNull("El chip del Reproductor Nexo debe existir en videoChips", player)
+        assertTrue(player.parent === videoChips)
+        assertEquals(View.GONE, player.visibility)
+        assertTrue(player.text.toString().contains("Reproductor"))
+        assertTrue(player.contentDescription.toString().contains("Reproductor Nexo"))
+        controller.pause().stop().destroy()
+    }
+
+    @Test fun nexoPlayerCinemaOverlayAttachesMeasuresHandlesExitAndDetachesCleanly() {
+        val controller = Robolectric.buildActivity(android.app.Activity::class.java).setup()
+        val activity = controller.get()
+        val frame = PullRefreshLayout(activity)
+        activity.setContentView(frame)
+        var exited = false
+        val overlay = com.nexo.browser.media.NexoMediaEngine.FullscreenOverlay(
+            activity = activity,
+            hostContainer = frame,
+            onOpenPanel = {},
+            onExitPlayer = { exited = true }
+        )
+        overlay.setActive(fullscreen = true, nexoPlayer = true)
+        assertTrue(overlay.isAttached())
+        assertTrue(overlay.isNexoMode())
+        assertNotNull(frame.touchFilter)
+
+        val wSpec = View.MeasureSpec.makeMeasureSpec(1600, View.MeasureSpec.EXACTLY)
+        val hSpec = View.MeasureSpec.makeMeasureSpec(720, View.MeasureSpec.EXACTLY)
+        frame.measure(wSpec, hSpec)
+        frame.layout(0, 0, 1600, 720)
+
+        val allViews = ArrayList<View>()
+        fun collect(v: View) {
+            allViews += v
+            if (v is android.view.ViewGroup) {
+                for (i in 0 until v.childCount) collect(v.getChildAt(i))
+            }
+        }
+        collect(frame)
+        val back = allViews.firstOrNull { it.contentDescription == "Salir del Reproductor Nexo" }
+        val seek = allViews.firstOrNull { it.contentDescription == "Barra de progreso del video" }
+        val rewind = allViews.firstOrNull { it.contentDescription?.toString()?.contains("Retroceder") == true }
+        val forward = allViews.firstOrNull { it.contentDescription?.toString()?.contains("Adelantar") == true }
+        assertNotNull("Debe existir el botón salir en modo Reproductor Nexo", back)
+        assertNotNull("Debe existir CinemaSeekBar", seek)
+        assertNotNull("Debe existir botón retroceder 10 s", rewind)
+        assertNotNull("Debe existir botón adelantar 10 s", forward)
+        back!!.performClick()
+        assertTrue("El botón atrás debe invocar onExitPlayer", exited)
+
+        overlay.detach()
+        assertTrue(!overlay.isAttached())
+        assertTrue(frame.touchFilter == null)
+        controller.pause().stop().destroy()
+    }
 }

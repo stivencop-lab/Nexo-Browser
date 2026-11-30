@@ -304,6 +304,76 @@ object BrowserPrefs {
     fun setTranslatorTarget(c: Context, v: String) =
         p(c).edit().putString("translator_target", v).apply()
 
+    fun translatorAutoPrompt(c: Context) = p(c).getBoolean("translator_auto_prompt", true)
+    fun setTranslatorAutoPrompt(c: Context, v: Boolean) = p(c).edit().putBoolean("translator_auto_prompt", v).apply()
+
+    private fun normalizeTranslatorHost(host: String?): String? =
+        host?.trim()?.lowercase()?.removePrefix("www.")?.removePrefix("m.")?.takeIf { it.isNotEmpty() }
+
+    fun translatorAlwaysHosts(c: Context): Set<String> =
+        p(c).getStringSet("translator_always_hosts", emptySet()).orEmpty()
+    fun isTranslatorAlwaysHost(c: Context, host: String?): Boolean {
+        val clean = normalizeTranslatorHost(host) ?: return false
+        return clean in translatorAlwaysHosts(c)
+    }
+    fun setTranslatorAlwaysHost(c: Context, host: String, enabled: Boolean) {
+        val clean = normalizeTranslatorHost(host) ?: return
+        val always = translatorAlwaysHosts(c).toMutableSet()
+        val never = translatorNeverHosts(c).toMutableSet()
+        if (enabled) {
+            if (always.size >= 200) always.remove(always.first())
+            always.add(clean)
+            never.remove(clean)
+        } else {
+            always.remove(clean)
+        }
+        p(c).edit()
+            .putStringSet("translator_always_hosts", always)
+            .putStringSet("translator_never_hosts", never)
+            .apply()
+    }
+
+    fun translatorNeverHosts(c: Context): Set<String> =
+        p(c).getStringSet("translator_never_hosts", emptySet()).orEmpty()
+    fun isTranslatorNeverHost(c: Context, host: String?): Boolean {
+        val clean = normalizeTranslatorHost(host) ?: return false
+        return clean in translatorNeverHosts(c)
+    }
+    fun setTranslatorNeverHost(c: Context, host: String, enabled: Boolean) {
+        val clean = normalizeTranslatorHost(host) ?: return
+        val never = translatorNeverHosts(c).toMutableSet()
+        val always = translatorAlwaysHosts(c).toMutableSet()
+        if (enabled) {
+            if (never.size >= 200) never.remove(never.first())
+            never.add(clean)
+            always.remove(clean)
+        } else {
+            never.remove(clean)
+        }
+        p(c).edit()
+            .putStringSet("translator_never_hosts", never)
+            .putStringSet("translator_always_hosts", always)
+            .apply()
+    }
+
+    fun translatorNeverLanguages(c: Context): Set<String> =
+        p(c).getStringSet("translator_never_langs", emptySet()).orEmpty()
+    fun isTranslatorNeverLanguage(c: Context, lang: String?): Boolean {
+        val clean = CaptionProtocol.normalizeLangCode(lang) ?: return false
+        return clean in translatorNeverLanguages(c)
+    }
+    fun setTranslatorNeverLanguage(c: Context, lang: String, enabled: Boolean) {
+        val clean = CaptionProtocol.normalizeLangCode(lang) ?: return
+        val next = translatorNeverLanguages(c).toMutableSet()
+        if (enabled) {
+            if (next.size >= 50) next.remove(next.first())
+            next.add(clean)
+        } else {
+            next.remove(clean)
+        }
+        p(c).edit().putStringSet("translator_never_langs", next).apply()
+    }
+
     fun maxLiveTabs(c: Context) = p(c).getInt("max_live", 5).coerceIn(1, 8)
     fun setMaxLiveTabs(c: Context, v: Int) = p(c).edit().putInt("max_live", v.coerceIn(1, 8)).apply()
 

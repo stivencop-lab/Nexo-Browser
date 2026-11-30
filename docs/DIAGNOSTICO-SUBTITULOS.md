@@ -36,17 +36,17 @@ Con una pista legible, Nexo puede preparar traducciones futuras porque ya dispon
 
 Deepgram confirma lo que se dice en fragmentos cortos, a veces de tres o cuatro palabras. Hasta la versión 0.40.3, Nexo traducía cada fragmento por separado y el resultado podía no tener sentido. Ahora traduce **frases completas**. Agrupa los fragmentos hasta que llega uno de estos cortes:
 
-- un punto, signo de interrogación o exclamación final;
+- un punto, signo de interrogación o exclamación final (incluidos `。！？`);
 - un cambio de hablante;
-- una pausa, si la frase ya tiene al menos cuatro palabras;
+- una pausa, si la frase ya tiene al menos 3 palabras efectivas (o ~6 caracteres en japonés/chino/tailandés);
 - un segundo de silencio;
-- 24 palabras o 2,5 segundos sin cerrar la frase, para que la traducción no se retrase.
+- 16 palabras efectivas o 1,6 segundos sin cerrar la frase, para mantener la sincronización incluso sobre música continua.
 
-Mientras la frase sigue en curso, Nexo muestra en gris claro una traducción provisional de la frase entera hecha con Google. Cuando el servicio elegido responde, la sustituye por la definitiva. En una misma línea nunca se mezclan palabras traducidas y sin traducir. Con **Solo traducido** desactivado, el original se ve solo mientras no hay ninguna traducción provisional.
+Mientras la frase sigue en curso, Nexo muestra en gris claro una traducción provisional de la frase entera hecha con Google (desde 3 caracteres en escrituras sin espacios). Cuando el servicio elegido responde, la sustituye por la definitiva, pasando explícitamente el idioma origen elegido o detectado (`sl=ja`, `source_lang=JA`) para evitar confusiones en japonés o coreano. En una misma línea nunca se mezclan palabras traducidas y sin traducir. Si una frase ya salió de la pantalla antes de enviarse al traductor, se descarta para no arrastrar retraso.
 
-La transcripción usa el modelo **nova-3** de Deepgram en todos los idiomas, también en español, portugués, francés o alemán, que antes usaban nova-2. Si Deepgram rechaza un idioma concreto, Nexo reintenta una vez con nova-2. El corte de frase espera 300 ms de silencio, el rango que Deepgram recomienda cuando se hacen pausas a mitad de frase. El texto provisional sigue apareciendo al momento. [Modelos e idiomas de Deepgram](https://developers.deepgram.com/docs/models-languages-overview) · [Endpointing](https://developers.deepgram.com/docs/endpointing)
+La transcripción usa el modelo **nova-3** de Deepgram en todos los idiomas con `filler_words=false` y eventos VAD (`SpeechStarted`). Nexo descarta automáticamente palabras fantasma, bucles musicales («ああああ», «la la la la») y fragmentos de baja confianza, y la ganancia de captura universal decae en pasajes suaves para no amplificar música de fondo. Si Deepgram rechaza un idioma concreto, Nexo reintenta una vez con nova-2. El corte de frase espera 300 ms de silencio. [Modelos e idiomas de Deepgram](https://developers.deepgram.com/docs/models-languages-overview) · [Endpointing](https://developers.deepgram.com/docs/endpointing)
 
-La **Detección automática** del idioma funciona, pero si sabes el idioma del vídeo, elegirlo en CC suele mejorar la transcripción.
+La **Detección automática** cubre los 10 idiomas principales de nova-3; si sabes el idioma del vídeo (en especial japonés o coreano con música de fondo), elegirlo en CC mejora todavía más la precisión.
 
 ## Diagnóstico
 

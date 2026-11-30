@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { createPageTranslator } = require('../../main/assets/nexo/page-translator.js');
+const { createPageTranslator, detectPageLanguage } = require('../../main/assets/nexo/page-translator.js');
 
 function el(tag, opts = {}, children = []) {
   const classes = new Set(opts.classes || []);
@@ -13,7 +13,8 @@ function el(tag, opts = {}, children = []) {
     childNodes: [],
     parentElement: null,
     classList: { contains: (c) => classes.has(c) },
-    getAttribute: (k) => (Object.prototype.hasOwnProperty.call(attrs, k) ? attrs[k] : null)
+    getAttribute: (k) => (Object.prototype.hasOwnProperty.call(attrs, k) ? attrs[k] : null),
+    getBoundingClientRect: opts.rect ? () => opts.rect : undefined
   };
   for (const c of children) {
     c.parentElement = node;
@@ -112,4 +113,36 @@ test('extractSegmentsWithMeta reports totalEligible and truncated honestly on lo
   assert.equal(meta.segments.length, 400);
   assert.equal(meta.totalEligible, 425);
   assert.equal(meta.truncated, true);
+});
+
+test('extractSegmentsWithMeta prioritizes visible viewport paragraphs before offscreen nodes', () => {
+  const offTop = el('p', { rect: { top: -400, bottom: -320, width: 300, height: 80 } }, [txt('Scrolled above viewport.')]);
+  const visible = el('p', { rect: { top: 120, bottom: 200, width: 300, height: 80 } }, [txt('Currently visible paragraph.')]);
+  const offBottom = el('p', { rect: { top: 1800, bottom: 1900, width: 300, height: 100 } }, [txt('Far below the fold.')]);
+  const translator = createPageTranslator({ body: el('body', {}, [offTop, visible, offBottom]) }, { innerHeight: 800 });
+
+  const segs = translator.extractSegments();
+  assert.equal(segs.length, 3);
+  assert.equal(segs[0].t, 'Currently visible paragraph.');
+  assert.equal(segs[1].t, 'Scrolled above viewport.');
+  assert.equal(segs[2].t, 'Far below the fold.');
+});
+
+test('detectPageLanguage reads document lang and visible prose while skipping code and notranslate', () => {
+  const body = el('body', {}, [
+    el('pre', {}, [el('code', {}, [txt('function ignoreMe() { return 42; }')])]),
+    el('p', {}, [txt('This is a modern privacy browser article.')]),
+    el('span', { classes: ['notranslate'] }, [txt('IgnoreBrand')])
+  ]);
+  const doc = {
+    title: 'Nexo Release Notes',
+    documentElement: el('html', { attrs: { lang: 'en-US' } }, [body]),
+    body
+  };
+  const info = detectPageLanguage(doc, {});
+  assert.equal(info.htmlLang, 'en-US');
+  assert.match(info.sample, /Nexo Release Notes/);
+  assert.match(info.sample, /modern privacy browser article/);
+  assert.doesNotMatch(info.sample, /ignoreMe/);
+  assert.doesNotMatch(info.sample, /IgnoreBrand/);
 });

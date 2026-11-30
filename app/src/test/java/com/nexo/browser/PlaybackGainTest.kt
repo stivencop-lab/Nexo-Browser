@@ -64,4 +64,41 @@ class PlaybackGainTest {
         assertEquals(mono16.size, out16.size)
         assertEquals(5678, PlaybackPcm.peak(out16))
     }
+
+    @Test fun gainDecaysDuringQuietPassageInsteadOfAmplifyingBgmNoise() {
+        val gain = PlaybackPcm.Gain(target = 14000, maxGain = 6f, floor = 140)
+        // Primero sube la ganancia con voz baja por encima del piso.
+        repeat(20) { gain.apply(pcm(1000, -1000)) }
+        assertTrue("gain must have risen during quiet speech", gain.gain > 4f)
+        val elevated = gain.gain
+        // Luego llega música de fondo/ruido por debajo del piso: NO se amplifica y la ganancia decae hacia 1.
+        val quietBgm = pcm(80, -90, 70)
+        gain.apply(quietBgm)
+        assertEquals("quiet audio below floor must stay unamplified", 90, PlaybackPcm.peak(quietBgm))
+        assertTrue("gain must decay below previous elevated value", gain.gain < elevated)
+        repeat(30) { gain.apply(pcm(80, -90, 70)) }
+        assertEquals(1f, gain.gain, 0.01f)
+    }
+
+    @Test fun speechFilterAttenuatesSubBassAndPreservesVocalBand() {
+        fun sine(freqHz: Double, count: Int = 640): ByteArray {
+            val samples = IntArray(count) { i ->
+                (kotlin.math.sin(2.0 * Math.PI * freqHz * i / PlaybackPcm.SAMPLE_RATE) * 10000.0).toInt()
+            }
+            return pcm(*samples)
+        }
+        val lowFilter = PlaybackPcm.SpeechFilter()
+        val subBass = sine(50.0)
+        lowFilter.apply(subBass)
+        // Medir el segundo tramo (ya en régimen estacionario): los subgraves de 50 Hz se atenúan fuerte.
+        val bassSteadyPeak = PlaybackPcm.peak(subBass.copyOfRange(320, subBass.size))
+
+        val voiceFilter = PlaybackPcm.SpeechFilter()
+        val voice1k = sine(1000.0)
+        voiceFilter.apply(voice1k)
+        val voiceSteadyPeak = PlaybackPcm.peak(voice1k.copyOfRange(320, voice1k.size))
+
+        assertTrue("sub-bass 50 Hz must be strongly attenuated (got $bassSteadyPeak)", bassSteadyPeak < 3500)
+        assertTrue("vocal band 1 kHz must remain strong (got $voiceSteadyPeak)", voiceSteadyPeak > 8000)
+    }
 }

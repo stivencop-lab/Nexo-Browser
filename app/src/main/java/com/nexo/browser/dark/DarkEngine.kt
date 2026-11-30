@@ -282,7 +282,7 @@ object DarkEngine {
         return if (count > 0) "$m · $s · $count sitios excluidos" else "$m · $s"
     }
 
-    private fun notifyApplied(context: Context) {
+    internal fun notifyApplied(context: Context) {
         runCatching { Engines.current.applySettings(context) }
         runCatching { ExtensionManager.sendBrowserState(context) }
     }

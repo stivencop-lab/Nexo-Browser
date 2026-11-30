@@ -274,6 +274,12 @@ class CefriumEngineSession internal constructor(
 
     private fun applyCanvasBackground(target: CefriumBrowser) = applyDarkFor(target, currentUrl)
 
+    internal fun syncDarkCanvas() {
+        val target = liveBrowser() ?: return
+        lastDark = null
+        applyDarkFor(target, currentUrl)
+    }
+
     /**
      * Esquema de color (`prefers-color-scheme`) y lienzo según el sitio al que
      * se va, antes de que su documento empiece: un sitio excluido no recibe
@@ -286,6 +292,7 @@ class CefriumEngineSession internal constructor(
         lastDark = next
         runCatching { target.setDarkMode(next.first) }
         runCatching { target.setBackgroundColor(next.second) }
+        onMain { host?.syncCanvasColor(next.second) }
     }
 
     /** Política oscura síncrona para el motor de la página (ver [com.nexo.browser.dark.DarkEngine.bootScripts]). */
@@ -979,6 +986,7 @@ class CefriumEngineSession internal constructor(
         }
 
         override fun onLoadStart(browser: CefriumBrowser, url: String?) {
+            applyDarkFor(browser, url ?: currentUrl)
             host?.onDocumentChanged(browser)
             mainFrameError = false
             sslNoticeFor = null

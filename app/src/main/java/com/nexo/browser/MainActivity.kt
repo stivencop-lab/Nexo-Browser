@@ -95,8 +95,23 @@ class MainActivity :
     private lateinit var extensionBannerText: TextView
     private lateinit var extensionBannerAction: Button
     private lateinit var extensionBannerDismiss: ImageButton
+    private lateinit var translateBanner: LinearLayout
+    private lateinit var translateBannerIcon: ImageView
+    private lateinit var translateBannerText: TextView
+    private lateinit var translateBannerAction: Button
+    private lateinit var translateBannerOptions: ImageButton
+    private lateinit var translateBannerDismiss: ImageButton
+    private var translateBannerActionPrimary: Boolean? = null
+    private val translatorListener = object : TranslatorManager.Listener {
+        override fun onTranslationStateChanged(session: EngineSession) {
+            if (isFinishing || isDestroyed) return
+            val tab = TabManager.activeTab() ?: return
+            if (tab.session === session) updateTranslateBanner(tab)
+        }
+    }
     private var currentStoreExtension: com.nexo.browser.extensions.hub.ExtensionStoreResolver.ResolvedTarget.StoreExtension? = null
     private val dismissedStoreKeys = HashSet<String>()
+    private lateinit var playerButton: Button
     private lateinit var miniPlayerButton: Button
     private lateinit var root: View
     private lateinit var browserFrame: PullRefreshLayout
@@ -163,6 +178,9 @@ class MainActivity :
 
     // Un sitio puso un elemento (normalmente el video) en pantalla completa.
     private var fullScreenActive = false
+    // Reproductor nativo HTML5 de Nexo (modo cine) sustituyendo los controles del sitio.
+    private var nexoPlayerActive = false
+    private var nexoPlayerEpoch = -1L
     private var keepScreenOnApplied = false
     private var fullscreenMediaOverlay: com.nexo.browser.media.NexoMediaEngine.FullscreenOverlay? = null
     private var pendingPipEntry: Runnable? = null
@@ -307,7 +325,7 @@ class MainActivity :
     /** Reparte insets y huecos entre página, velo y cromo según el modo actual. */
     private fun layoutEdgeToEdge() {
         if (!::bottomChrome.isInitialized || !::startPage.isInitialized || !::nexoAiPill.isInitialized || !::browserFrame.isInitialized) return
-        val hideBars = fullScreenActive || isInPictureInPictureMode
+        val hideBars = fullScreenActive || nexoPlayerActive || isInPictureInPictureMode
         val top = if (hideBars) 0 else safeTop
         val bottomInset = maxOf(safeBottom, imeBottom)
         if (statusScrim.layoutParams.height != top) {
@@ -348,15 +366,15 @@ class MainActivity :
     }
 
     /**
-     * Alinea suavemente Mini video, CC y la píldora de Nexo AI cuando la barra inferior se pliega
+     * Alinea suavemente Mini video, Reproductor, CC y la píldora de Nexo AI cuando la barra inferior se pliega
      * al hacer scroll, y compacta la píldora AI para evitar solapamientos en pantallas estrechas.
      */
     private fun syncFloatingControls(animated: Boolean) {
         if (!::bottomChrome.isInitialized || !::nexoAiPill.isInitialized ||
-            !::miniPlayerButton.isInitialized || !::captionsButton.isInitialized
+            !::playerButton.isInitialized || !::miniPlayerButton.isInitialized || !::captionsButton.isInitialized
         ) return
         val videoChips = findViewById<View>(R.id.videoChips) ?: return
-        val hideBars = fullScreenActive || isInPictureInPictureMode
+        val hideBars = fullScreenActive || nexoPlayerActive || isInPictureInPictureMode
         val collapsed = !hideBars && (chromeCompact || dockScrollHidden)
         val dropPx = when {
             hideBars -> 0f
@@ -369,7 +387,9 @@ class MainActivity :
             }
             else -> 0f
         }
-        val chipsVisible = miniPlayerButton.visibility == View.VISIBLE || captionsButton.visibility == View.VISIBLE
+        val chipsVisible = miniPlayerButton.visibility == View.VISIBLE ||
+            playerButton.visibility == View.VISIBLE ||
+            captionsButton.visibility == View.VISIBLE
         val narrowScreen = resources.displayMetrics.widthPixels < NexoUi.dp(this, 440f)
         val agentLive = com.nexo.browser.ai.NexoAiController.snapshot().activeAgentRequest != null
         nexoAiPill.setCompact(!agentLive && (collapsed || (chipsVisible && narrowScreen)))
@@ -441,7 +461,7 @@ class MainActivity :
             if (pipCrop != null && isInPictureInPictureMode) applyPipCrop()
         }
         browserFrame.enabledForPage = {
-            BrowserPrefs.pullToRefresh(this) && !isInPictureInPictureMode && !fullScreenActive &&
+            BrowserPrefs.pullToRefresh(this) && !isInPictureInPictureMode && !fullScreenActive && !nexoPlayerActive &&
                 startPage.visibility != View.VISIBLE && findBar.visibility != View.VISIBLE &&
                 TabManager.activeTab()?.let { !BrowserPrefs.isNexoHome(it.url) } == true
         }
@@ -449,7 +469,14 @@ class MainActivity :
         fullscreenMediaOverlay = com.nexo.browser.media.NexoMediaEngine.FullscreenOverlay(
             activity = this,
             hostContainer = browserFrame,
-            onOpenPanel = { com.nexo.browser.media.NexoMediaEngine.showSheet(this) { refreshCaptionsUi() } }
+            onOpenPanel = { com.nexo.browser.media.NexoMediaEngine.showSheet(this) { refreshCaptionsUi() } },
+            onExitPlayer = { exitNexoPlayer() },
+            onToggleCaptions = {
+                toggleCaptions()
+                fullscreenMediaOverlay?.refreshState()
+            },
+            onOpenPip = { startMiniPlayer() },
+            onModeChanged = { active -> onNexoPlayerModeChanged(active) }
         )
         omniboxCapsule = findViewById(R.id.omniboxCapsule)
         omnibox = findViewById(R.id.omnibox)
@@ -491,6 +518,13 @@ class MainActivity :
         extensionBannerText = findViewById(R.id.extensionBannerText)
         extensionBannerAction = findViewById(R.id.extensionBannerAction)
         extensionBannerDismiss = findViewById(R.id.extensionBannerDismiss)
+        translateBanner = findViewById(R.id.translateBanner)
+        translateBannerIcon = findViewById(R.id.translateBannerIcon)
+        translateBannerText = findViewById(R.id.translateBannerText)
+        translateBannerAction = findViewById(R.id.translateBannerAction)
+        translateBannerOptions = findViewById(R.id.translateBannerOptions)
+        translateBannerDismiss = findViewById(R.id.translateBannerDismiss)
+        playerButton = findViewById(R.id.playerButton)
         miniPlayerButton = findViewById(R.id.miniPlayerButton)
         captionsButton = findViewById(R.id.captionsButton)
         captionView = findViewById(R.id.captionView)
@@ -523,8 +557,8 @@ class MainActivity :
         miniPill.setOnClickListener { focusOmniboxForEditing() }
         omniboxCapsule.setOnClickListener { focusOmniboxForEditing() }
         val suggestionsView = findViewById<View>(R.id.omniboxSuggestions)
-        val glassControls = listOf(chromeIsland, tabButton, miniPill, browserDock, findBar, extensionInstallBanner, privateBanner, suggestionsView)
-        val allGlassViews = listOf(chromeIsland, tabButton, miniPill, browserDock, findBar, extensionInstallBanner, privateBanner, suggestionsView, captionsButton, miniPlayerButton, nexoAiPill)
+        val glassControls = listOf(chromeIsland, tabButton, miniPill, browserDock, findBar, extensionInstallBanner, translateBanner, privateBanner, suggestionsView)
+        val allGlassViews = listOf(chromeIsland, tabButton, miniPill, browserDock, findBar, extensionInstallBanner, translateBanner, privateBanner, suggestionsView, captionsButton, playerButton, miniPlayerButton, nexoAiPill)
         glassControls.forEach { NexoGlass.follow(it, startPage) }
         val cefPage = engineView as? com.nexo.browser.engine.cefrium.CefriumPageView
         if (cefPage != null) {
@@ -556,7 +590,7 @@ class MainActivity :
         topBar.apply {
             interceptOverChildren = true
             gesturesEnabled = {
-                liquidChrome && BrowserPrefs.dockGestures(this@MainActivity) && !omnibox.hasFocus() && !fullScreenActive && !isInPictureInPictureMode
+                liquidChrome && BrowserPrefs.dockGestures(this@MainActivity) && !omnibox.hasFocus() && !immersive
             }
             onSwipeTab = { offset -> switchAdjacentTab(offset) }
             onSwipeUp = { showTabsDialog() }
@@ -564,7 +598,7 @@ class MainActivity :
         // Gestos de la barra: a los lados cambia de pestaña, hacia arriba abre el selector.
         browserDock.apply {
             gesturesEnabled = {
-                BrowserPrefs.dockGestures(this@MainActivity) && !omnibox.hasFocus() && !fullScreenActive && !isInPictureInPictureMode
+                BrowserPrefs.dockGestures(this@MainActivity) && !omnibox.hasFocus() && !immersive
             }
             onSwipeTab = { offset -> switchAdjacentTab(offset) }
             onSwipeUp = { showTabsDialog() }
@@ -585,7 +619,7 @@ class MainActivity :
                         omniboxFocused = omnibox.hasFocus(),
                         findBarVisible = findBar.visibility == View.VISIBLE,
                         imeVisible = imeVisible,
-                        fullScreen = fullScreenActive,
+                        fullScreen = fullScreenActive || nexoPlayerActive,
                         isPip = isInPictureInPictureMode
                     )
                     if (liquidChrome) {
@@ -642,6 +676,43 @@ class MainActivity :
         extensionBannerDismiss.setOnClickListener {
             currentStoreExtension?.let { dismissedStoreKeys.add("${it.store.name}:${it.extensionId}") }
             extensionInstallBanner.visibility = View.GONE
+        }
+        TranslatorManager.attach(translatorListener)
+        translateBannerAction.setOnClickListener {
+            val tab = TabManager.activeTab() ?: return@setOnClickListener
+            val state = TranslatorManager.stateOf(tab.session)
+            if (state.phase == TranslatorManager.Phase.TRANSLATING) return@setOnClickListener
+            NexoMotion.pulse(it, 0.92f)
+            if (state.phase == TranslatorManager.Phase.TRANSLATED) {
+                TranslatorManager.restoreActive(this) { _, message ->
+                    runOnUiThread { Toastish.show(this, message) }
+                }
+            } else {
+                TranslatorManager.translateActive(
+                    this,
+                    targetOverride = TranslatorManager.resolveTargetLanguage(this),
+                    sourceLang = state.sourceLang
+                ) { ok, message ->
+                    runOnUiThread {
+                        if (!ok) Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
+        }
+        val openTranslateOptions = View.OnClickListener {
+            TranslatorManager.showOptionsSheet(this, TabManager.activeTab()?.session)
+        }
+        translateBannerOptions.setOnClickListener(openTranslateOptions)
+        translateBannerText.setOnClickListener(openTranslateOptions)
+        translateBannerIcon.setOnClickListener(openTranslateOptions)
+        translateBannerDismiss.setOnClickListener {
+            TranslatorManager.dismissBanner(TabManager.activeTab()?.session)
+            translateBanner.visibility = View.GONE
+        }
+        playerButton.setOnClickListener { openNexoPlayer() }
+        playerButton.setOnLongClickListener {
+            com.nexo.browser.media.NexoMediaEngine.showSheet(this) { refreshCaptionsUi() }
+            true
         }
         miniPlayerButton.setOnClickListener { startMiniPlayer() }
         captionsButton.setOnClickListener { toggleCaptions() }
@@ -785,6 +856,7 @@ class MainActivity :
         setChromeCompact(false)
         findDocument = TabManager.activeTab()?.navigationEpoch ?: -1L
         findBar.visibility = View.VISIBLE
+        if (::translateBanner.isInitialized) translateBanner.visibility = View.GONE
         findCount.text = ""
         if (findInput.hasFocus()) showKeyboard(findInput) else findInput.requestFocus()
         layoutEdgeToEdge()
@@ -800,6 +872,7 @@ class MainActivity :
         (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager)
             .hideSoftInputFromWindow(findInput.windowToken, 0)
         findInput.clearFocus()
+        TabManager.activeTab()?.let { updateTranslateBanner(it) }
         syncPredictiveBack()
     }
 
@@ -1602,6 +1675,7 @@ class MainActivity :
         pillReloadButton.imageTintList = android.content.res.ColorStateList.valueOf(p.muted)
         pillReloadButton.scaleX = 0.9f; pillReloadButton.scaleY = 0.9f
         styleTabToolsButton(TabManager.activeTab())
+        stylePlayerChip()
         styleMiniPlayerChip()
         // Emblema Nexo Aperture: integrado en el clúster, respira mientras Nexo AI escribe.
         val aiSnap = com.nexo.browser.ai.NexoAiController.snapshot()
@@ -1639,6 +1713,13 @@ class MainActivity :
         extensionBannerText.typeface = ThemeManager.fontMedium(this)
         ThemeManager.styleButton(this, extensionBannerAction, primary = true)
         ThemeManager.styleIconButton(this, extensionBannerDismiss)
+        translateBannerIcon.imageTintList = android.content.res.ColorStateList.valueOf(if (p.isMonochrome) p.text else p.accentSwatch)
+        translateBannerText.setTextColor(p.text)
+        translateBannerText.typeface = ThemeManager.fontMedium(this)
+        translateBannerActionPrimary = null
+        ThemeManager.styleButton(this, translateBannerAction, primary = true)
+        ThemeManager.styleIconButton(this, translateBannerOptions)
+        ThemeManager.styleIconButton(this, translateBannerDismiss)
         progress.progressTintList = android.content.res.ColorStateList.valueOf(if (p.isMonochrome) p.text else p.accentSwatch)
         progress.progressBackgroundTintList =
             android.content.res.ColorStateList.valueOf(android.graphics.Color.TRANSPARENT)
@@ -1706,6 +1787,10 @@ class MainActivity :
             if (::extensionInstallBanner.isInitialized) {
                 extensionInstallBanner.background = glass(extensionInstallBanner, NexoUi.Tokens.RADIUS_CARD)
                 NexoGlass.float(extensionInstallBanner, p)
+            }
+            if (::translateBanner.isInitialized) {
+                translateBanner.background = glass(translateBanner, NexoUi.Tokens.RADIUS_PILL)
+                NexoGlass.float(translateBanner, p)
             }
             if (::privateBanner.isInitialized) {
                 privateBanner.background = glass(privateBanner, NexoUi.Tokens.RADIUS_PILL, smoked = true)
@@ -2000,6 +2085,11 @@ class MainActivity :
             findPrivacyScope = scope
         }
         if (attachedSession !== session) {
+            if (nexoPlayerActive) {
+                com.nexo.browser.media.NexoMediaEngine.sendNexoPlayer(attachedSession, false)
+                nexoPlayerActive = false
+                nexoPlayerEpoch = -1L
+            }
             hideFindBar()
             setDockScrollHidden(false)
             // Los subtítulos son de la pestaña visible: no seguir transcribiendo otra.
@@ -2009,12 +2099,14 @@ class MainActivity :
             webBackdrop?.reset()
             (engineView as? com.nexo.browser.engine.cefrium.CefriumPageView)?.selectTab(tab.id)
             // El motor separa la vista anterior y conserva la cubierta si se está recuperando esta pestaña.
-            // Fondo del tema mientras la página pinta (evita el destello blanco).
-            engineView.attach(session, ThemeManager.palette(this).background)
+            // Lienzo inicial acorde a Nexo Dark (evita cualquier destello blanco desde el milisegundo 0).
+            val attachCanvas = if (BrowserPrefs.isNexoHome(tab.url)) ThemeManager.palette(this).background
+                else com.nexo.browser.dark.DarkEngine.canvasColorInt(this, tab.url)
+            engineView.attach(session, attachCanvas)
             attachedSession = session
             webBackdrop?.markDirty()
         }
-        if (fullScreenActive != tab.isFullScreen) {
+        if (fullScreenActive != tab.isFullScreen || fullscreenMediaOverlay?.isAttached() != (tab.isFullScreen || nexoPlayerActive)) {
             fullScreenActive = tab.isFullScreen
             applyChromeVisibility()
         }
@@ -2032,20 +2124,29 @@ class MainActivity :
 
     override fun onFullScreenChanged(tab: BrowserTab, fullScreen: Boolean) {
         fullScreenActive = fullScreen
+        if (fullScreen && !nexoPlayerActive && com.nexo.browser.media.MediaSitePrefs.preferNexoPlayer(this)) {
+            nexoPlayerActive = true
+            nexoPlayerEpoch = tab.navigationEpoch
+            com.nexo.browser.media.NexoMediaEngine.sendNexoPlayer(attachedSession, true)
+        } else if (!fullScreen && nexoPlayerActive) {
+            nexoPlayerActive = false
+            nexoPlayerEpoch = -1L
+            com.nexo.browser.media.NexoMediaEngine.sendNexoPlayer(attachedSession, false)
+        }
         applyChromeVisibility()
         syncPredictiveBack()
     }
 
     private val immersive: Boolean
-        get() = isInPictureInPictureMode || fullScreenActive
+        get() = isInPictureInPictureMode || fullScreenActive || nexoPlayerActive
 
     /**
      * Barras de Nexo y del sistema según el modo: normal, pantalla completa
-     * de un video, o ventana PiP (solo el contenido web).
+     * de un video, Reproductor Nexo o ventana PiP (solo el contenido web).
      */
     private fun applyChromeVisibility(forcePip: Boolean = false) {
         val pip = forcePip || isInPictureInPictureMode
-        val hideChrome = pip || fullScreenActive
+        val hideChrome = pip || fullScreenActive || nexoPlayerActive
         val tab = TabManager.activeTab()
         val compact = NavConfig.mode(this) == NavConfig.Mode.COMPACT
 
@@ -2066,12 +2167,15 @@ class MainActivity :
             if (!hideChrome && tab?.burnerId != null) View.VISIBLE else View.GONE
         statusScrim.visibility = if (hideChrome) View.GONE else View.VISIBLE
         if (hideChrome) extensionInstallBanner.visibility = View.GONE else tab?.let { updateExtensionInstallBanner(it) }
+        if (hideChrome) translateBanner.visibility = View.GONE else tab?.let { updateTranslateBanner(it) }
         progress.visibility =
             if (!hideChrome && tab?.isLoading == true) View.VISIBLE else View.GONE
         nexoAiPill.setSuppressed(hideChrome)
 
-        setSystemBarsHidden(fullScreenActive && !pip)
-        fullscreenMediaOverlay?.setActive(fullScreenActive && !pip)
+        val playerVisible = (fullScreenActive || nexoPlayerActive) && !pip
+        root.setBackgroundColor(if (nexoPlayerActive && !pip) android.graphics.Color.BLACK else ThemeManager.palette(this).background)
+        setSystemBarsHidden(playerVisible)
+        fullscreenMediaOverlay?.setActive(playerVisible, nexoPlayer = nexoPlayerActive)
         if (hideChrome) startPage.visibility = View.GONE else tab?.let { updateStartPage(it) }
         updateMiniPlayerChip()
         layoutEdgeToEdge()
@@ -2105,7 +2209,11 @@ class MainActivity :
     override fun onTabChanged(tab: BrowserTab) {
         if (tab.id == TabManager.activeTab()?.id) {
             if (findDocument != tab.navigationEpoch) hideFindBar()
+            if (nexoPlayerActive && nexoPlayerEpoch >= 0L && nexoPlayerEpoch != tab.navigationEpoch) {
+                exitNexoPlayer(keepFullscreen = false)
+            }
             renderTab(tab)
+            fullscreenMediaOverlay?.refreshState()
             if (!tab.isLoading && !BrowserPrefs.isNexoHome(tab.url)) {
                 scheduleIdlePreview(tab, delayMs = 950L)
             }
@@ -2158,6 +2266,7 @@ class MainActivity :
         updatePipParams()
         followPipVideo()
         updateKeepScreenOn()
+        fullscreenMediaOverlay?.refreshState()
     }
 
     /** Mientras se ve un video la pantalla no se apaga (como en cualquier reproductor). */
@@ -2249,6 +2358,7 @@ class MainActivity :
             if (!immersive && tab.burnerId != null) View.VISIBLE else View.GONE
         styleChromeGlass()
         updateExtensionInstallBanner(tab)
+        updateTranslateBanner(tab)
         title = if (tab.isPrivate) "Navegación privada" else tab.title
         updateMiniPlayerChip()
         syncPredictiveBack()
@@ -2296,6 +2406,86 @@ class MainActivity :
         extensionInstallBanner.visibility = View.VISIBLE
     }
 
+    /**
+     * Píldora flotante superior de traducción (Liquid Glass): aparece al detectar una página en
+     * otro idioma y acompaña el estado (Traduciendo / Traducido · Original / Opciones).
+     */
+    private fun updateTranslateBanner(tab: BrowserTab) {
+        if (!::translateBanner.isInitialized) return
+        if (immersive || BrowserPrefs.isNexoHome(tab.url) || (::findBar.isInitialized && findBar.visibility == View.VISIBLE)) {
+            translateBanner.visibility = View.GONE
+            return
+        }
+        val state = TranslatorManager.stateOf(tab.session)
+        if (state.phase == TranslatorManager.Phase.IDLE || state.dismissed) {
+            translateBanner.visibility = View.GONE
+            return
+        }
+        val p = ThemeManager.palette(this)
+        val effectiveTarget = if (state.phase == TranslatorManager.Phase.OFFERING) {
+            TranslatorManager.resolveTargetLanguage(this)
+        } else {
+            state.targetLang
+        }
+        if (state.phase == TranslatorManager.Phase.OFFERING &&
+            CaptionProtocol.sameLanguage(state.sourceLang, effectiveTarget)
+        ) {
+            translateBanner.visibility = View.GONE
+            return
+        }
+        val targetLabel = CaptionProtocol.languageLabel(effectiveTarget)
+        val sourceLabel = state.sourceLang?.let { CaptionProtocol.languageLabel(it) }
+        val wantsPrimary: Boolean
+        when (state.phase) {
+            TranslatorManager.Phase.OFFERING -> {
+                translateBannerText.text = if (sourceLabel != null) "$sourceLabel → $targetLabel" else "Traducir a $targetLabel"
+                translateBannerAction.text = "Traducir"
+                translateBannerAction.isEnabled = true
+                translateBannerAction.alpha = 1f
+                translateBannerIcon.imageTintList = android.content.res.ColorStateList.valueOf(if (p.isMonochrome) p.text else p.accentSwatch)
+                wantsPrimary = true
+            }
+            TranslatorManager.Phase.TRANSLATING -> {
+                translateBannerText.text = "Traduciendo a $targetLabel…"
+                translateBannerAction.text = "…"
+                translateBannerAction.isEnabled = false
+                translateBannerAction.alpha = 0.6f
+                translateBannerIcon.imageTintList = android.content.res.ColorStateList.valueOf(if (p.isMonochrome) p.text else p.accentSwatch)
+                wantsPrimary = false
+            }
+            TranslatorManager.Phase.TRANSLATED -> {
+                translateBannerText.text = "Traducido · $targetLabel"
+                translateBannerAction.text = "Original"
+                translateBannerAction.isEnabled = true
+                translateBannerAction.alpha = 1f
+                translateBannerIcon.imageTintList = android.content.res.ColorStateList.valueOf(if (p.isMonochrome) p.text else p.accentSwatch)
+                wantsPrimary = false
+            }
+            TranslatorManager.Phase.ERROR -> {
+                translateBannerText.text = "No se pudo traducir"
+                translateBannerAction.text = "Reintentar"
+                translateBannerAction.isEnabled = true
+                translateBannerAction.alpha = 1f
+                translateBannerIcon.imageTintList = android.content.res.ColorStateList.valueOf(p.danger)
+                wantsPrimary = true
+            }
+            TranslatorManager.Phase.IDLE -> return
+        }
+        if (translateBannerActionPrimary != wantsPrimary) {
+            translateBannerActionPrimary = wantsPrimary
+            ThemeManager.styleButton(this, translateBannerAction, primary = wantsPrimary)
+        }
+        val wasGone = translateBanner.visibility != View.VISIBLE
+        translateBanner.visibility = View.VISIBLE
+        if (wasGone) {
+            translateBanner.alpha = 0f
+            translateBanner.translationY = -NexoUi.dp(this, 10f).toFloat()
+            NexoMotion.spring(translateBanner, androidx.dynamicanimation.animation.DynamicAnimation.ALPHA, 1f)
+            NexoMotion.spring(translateBanner, androidx.dynamicanimation.animation.DynamicAnimation.TRANSLATION_Y, 0f)
+            webBackdrop?.markDirty()
+        }
+    }
+
     override fun onStart() {
         if (MigrationMode.enabled(this)) { super.onStart(); return }
         super.onStart()
@@ -2333,6 +2523,7 @@ class MainActivity :
         AppUpdater.resumePendingInstallIfAllowed(this)
         TabManager.activeTab()?.takeIf { BrowserPrefs.isNexoHome(it.url) }?.let { startPage.render(it.isPrivate) }
         TabManager.activeTab()?.let { updateExtensionInstallBanner(it) }
+        TabManager.activeTab()?.let { updateTranslateBanner(it) }
         ExtensionManager.consumePendingAction { ok, message ->
             if (!ok) runOnUiThread { Toast.makeText(this, message, Toast.LENGTH_LONG).show() }
         }
@@ -2466,6 +2657,8 @@ class MainActivity :
     private fun updateMiniPlayerChip() {
         val tab = TabManager.activeTab()
         val key = tab?.let { it.id + "|" + it.url }
+        val showPlayer = !immersive && !isInPictureInPictureMode && tab != null && hasMiniVideo(tab) && key != miniChipHiddenFor
+        setPlayerChipVisible(showPlayer)
         setMiniChipVisible(!immersive && !isInPictureInPictureMode && isMiniVideoAvailable() && key != miniChipHiddenFor)
         refreshCaptionsUi()
     }
@@ -2610,7 +2803,7 @@ class MainActivity :
             isInPictureInPictureMode,
             hint = display?.status == true,
             bottomObstruction = captionBottomObstruction(),
-            topObstruction = if (immersive) 0 else safeTop
+            topObstruction = if (immersive) 0 else maxOf(safeTop, if (::topOverlay.isInitialized) topOverlay.height else 0)
         )
         // El aviso genérico caduca: volver a dibujar para retirarlo.
         captionView.removeCallbacks(captionHintExpiry)
@@ -2618,6 +2811,7 @@ class MainActivity :
             captionView.postDelayed(captionHintExpiry, LiveCaptions.HINT_MS + 150L)
         }
         syncFloatingControls(animated = false)
+        fullscreenMediaOverlay?.refreshState()
     }
 
     /** Parte del pie de la página tapada por el cromo flotante (la web fluye por detrás). */
@@ -2630,6 +2824,93 @@ class MainActivity :
             else -> bottomChrome.height
         }
         return (chrome - pageBottom).coerceAtLeast(0) + NexoUi.dp(this, 6f)
+    }
+
+    /** Píldora flotante Liquid Glass para abrir el video directamente en el Reproductor Nexo nativo. */
+    private fun stylePlayerChip() {
+        if (!::playerButton.isInitialized) return
+        val isPriv = TabManager.activeTab()?.isPrivate == true
+        CaptionsUi.styleChip(
+            this,
+            playerButton,
+            false,
+            backdrop = webBackdrop,
+            backdropSource = pageView,
+            smoked = isPriv
+        )
+        playerButton.compoundDrawableTintList = android.content.res.ColorStateList.valueOf(ThemeManager.palette(this).accent)
+        playerButton.isAllCaps = false
+        playerButton.typeface = NexoUi.semiBold(this)
+        playerButton.contentDescription = "Abrir el video en el Reproductor Nexo. Mantén pulsado para ver opciones multimedia."
+    }
+
+    private fun setPlayerChipVisible(show: Boolean) {
+        if (!::playerButton.isInitialized) return
+        val visible = playerButton.visibility == View.VISIBLE
+        val target = playerButton.getTag(R.id.playerButton) as? Boolean
+        if (target == show && (!show || visible)) return
+        playerButton.setTag(R.id.playerButton, show)
+        playerButton.animate().cancel()
+        if (show) {
+            stylePlayerChip()
+            if (!visible) {
+                playerButton.alpha = 0f
+                playerButton.scaleX = 0.85f
+                playerButton.scaleY = 0.85f
+                playerButton.visibility = View.VISIBLE
+            }
+            playerButton.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(180L).start()
+        } else if (visible) {
+            playerButton.animate().alpha(0f).scaleX(0.85f).scaleY(0.85f).setDuration(140L).withEndAction {
+                playerButton.visibility = View.GONE
+                playerButton.alpha = 1f
+                playerButton.scaleX = 1f
+                playerButton.scaleY = 1f
+                syncFloatingControls(animated = false)
+            }.start()
+        }
+        syncFloatingControls(animated = false)
+    }
+
+    internal fun isNexoPlayerActive(): Boolean = nexoPlayerActive
+
+    /** Abre el video actual en el Reproductor Nexo (modo cine HTML5 nativo). */
+    internal fun openNexoPlayer() {
+        val tab = TabManager.activeTab() ?: return
+        val session = tab.session ?: return
+        if (!hasMiniVideo(tab)) {
+            Toast.makeText(this, "No se detectó un video HTML5 en esta página.", Toast.LENGTH_SHORT).show()
+            updateMiniPlayerChip()
+            return
+        }
+        nexoPlayerActive = true
+        nexoPlayerEpoch = tab.navigationEpoch
+        com.nexo.browser.media.NexoMediaEngine.sendNexoPlayer(session, active = true, play = false)
+        applyChromeVisibility()
+        syncPredictiveBack()
+    }
+
+    /** Sale del Reproductor Nexo restaurando los controles y la vista de la página. */
+    internal fun exitNexoPlayer(keepFullscreen: Boolean = false) {
+        if (!nexoPlayerActive) {
+            if (!keepFullscreen && fullScreenActive) TabManager.exitFullScreen()
+            return
+        }
+        nexoPlayerActive = false
+        nexoPlayerEpoch = -1L
+        com.nexo.browser.media.NexoMediaEngine.sendNexoPlayer(attachedSession, active = false)
+        if (!keepFullscreen && fullScreenActive) {
+            TabManager.exitFullScreen()
+        }
+        applyChromeVisibility()
+        syncPredictiveBack()
+    }
+
+    private fun onNexoPlayerModeChanged(active: Boolean) {
+        nexoPlayerActive = active
+        nexoPlayerEpoch = if (active) (TabManager.activeTab()?.navigationEpoch ?: -1L) else -1L
+        applyChromeVisibility()
+        syncPredictiveBack()
     }
 
     /**
@@ -2652,8 +2933,9 @@ class MainActivity :
         miniPlayerButton.contentDescription = "Abrir el video en una ventana flotante. Mantén pulsado para ocultar este botón."
         miniPlayerButton.setOnLongClickListener {
             miniChipHiddenFor = TabManager.activeTab()?.let { it.id + "|" + it.url }
+            setPlayerChipVisible(false)
             setMiniChipVisible(false)
-            Toast.makeText(this, "Botón Mini oculto en esta página.", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Botones de video ocultos en esta página.", Toast.LENGTH_SHORT).show()
             true
         }
     }
@@ -2702,6 +2984,13 @@ class MainActivity :
         val tab = TabManager.activeTab() ?: return
         val session = tab.session ?: return
 
+        // Si el Reproductor Nexo está abierto, soltar su aislamiento CSS antes de entrar en PiP.
+        if (nexoPlayerActive) {
+            nexoPlayerActive = false
+            nexoPlayerEpoch = -1L
+            com.nexo.browser.media.NexoMediaEngine.sendNexoPlayer(session, active = false)
+        }
+
         // Capturar el estado antes de tocar CSS, la sesión del motor o PiP.
         pipPlaybackWasActive = isMiniPlaybackActive(tab)
 
@@ -2728,6 +3017,9 @@ class MainActivity :
             isolateCss = !nativeCrop
         )
 
+        playerButton.animate().cancel()
+        playerButton.setTag(R.id.playerButton, false)
+        playerButton.visibility = View.GONE
         miniPlayerButton.animate().cancel()
         miniPlayerButton.setTag(R.id.miniPlayerButton, false)
         miniPlayerButton.visibility = View.GONE
@@ -3120,10 +3412,15 @@ class MainActivity :
         PerfLog.detach(this)
         fullscreenMediaOverlay?.detach()
         pendingPipEntry?.let { pageView.removeCallbacks(it) }
+        if (nexoPlayerActive && !isChangingConfigurations) {
+            com.nexo.browser.media.NexoMediaEngine.sendNexoPlayer(attachedSession, false)
+            nexoPlayerActive = false
+        }
         if (!isInPictureInPictureMode) ExtensionManager.setPipMode(attachedSession, false)
         runCatching { unregisterReceiver(pipControlReceiver) }
         BrowserMediaController.attach(null)
         LiveCaptions.attach(null)
+        TranslatorManager.attach(null)
         if (isFinishing && !isChangingConfigurations) LiveCaptions.stopAll()
         ExtensionManager.detachPromptActivity(this)
         BrowserHosts.detach(this)
@@ -3148,6 +3445,7 @@ class MainActivity :
     private fun canInterceptBack(): Boolean =
         findBar.visibility == View.VISIBLE ||
             omnibox.hasFocus() ||
+            nexoPlayerActive ||
             fullScreenActive ||
             TabManager.canGoBackOrPrevious()
 
@@ -3189,6 +3487,10 @@ class MainActivity :
             (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager)
                 .hideSoftInputFromWindow(omnibox.windowToken, 0)
             omnibox.clearFocus()
+            return true
+        }
+        if (nexoPlayerActive) {
+            exitNexoPlayer()
             return true
         }
         if (TabManager.exitFullScreen()) return true

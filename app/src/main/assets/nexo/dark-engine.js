@@ -15,13 +15,16 @@
 
   const EARLY_STYLE_ID = "nexo-dark-early";
   const ENGINE_STYLE_ID = "nexo-dark-engine";
+  const SHIELD_STYLE_ID = "nexo-dark-shield";
   const META_ATTR = "data-nexo-dark-meta";
   // Política síncrona que Nexo inyecta en document_start (ver DarkEngine.bootScript).
   const BOOT_KEY = "__nexoDarkBoot";
   const BOOT_HOOK = "__nexoDarkBootHook";
+  const DR_HANDOFF_MAX_MS = 450;
 
   const SAFE_BACKGROUND = /^#[0-9a-f]{6}$/i;
   const DARK_CLASSES = ["dark", "dark-mode", "darkmode", "dark-theme", "theme-dark", "night-mode", "nightmode"];
+  const MEDIA_EXCLUSION = "img,picture,video,canvas,svg,iframe,embed,object,[contenteditable=\"true\"],.monaco-editor,.CodeMirror,.cm-editor,.ProseMirror,.ql-editor,.StripeElement,[data-payment],embed[type=\"application/pdf\"]";
 
   function parseColor(value) {
     const match = /rgba?\(([^)]+)\)/.exec(String(value || ""));
@@ -53,8 +56,30 @@
     return false;
   }
 
+  function hasExternalStylesheets(doc) {
+    try {
+      if (!doc || typeof doc.querySelectorAll !== "function") return false;
+      const links = doc.querySelectorAll('link[rel~="stylesheet"][href]');
+      return Boolean(links && links.length > 0);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function hasDarkReaderOutput(doc) {
+    try {
+      if (!doc || typeof doc.querySelectorAll !== "function") return false;
+      const nodes = doc.querySelectorAll("style.darkreader--sync,style.darkreader--cors,style.darkreader--inline");
+      if (!nodes || !nodes.length) return false;
+      for (let i = 0; i < nodes.length; i++) {
+        if (String(nodes[i].textContent || "").trim().length > 40) return true;
+      }
+    } catch (_) {}
+    return false;
+  }
+
   /** Detecta si la página ya declara o dibuja un tema oscuro nativo. */
-  function detectNativeDark(doc, win) {
+  function detectNativeDark(doc, win, suspendOwn) {
     try {
       if (!doc) return false;
       const root = doc.documentElement;
@@ -77,20 +102,29 @@
 
       const getStyle = (win && typeof win.getComputedStyle === "function") ? win.getComputedStyle : globalThis.getComputedStyle;
       if (typeof getStyle === "function") {
-        // Suspender temporalmente nuestra propia capa temprana/CSS mientras medimos el color real
-        // del documento para que `bootstrapEarly()` nunca provoque un falso positivo de "oscuro nativo".
+        // Suspender temporalmente nuestras propias capas (adoptedStyleSheets + <style> + atributos)
+        // en el mismo turno síncrono de JS para que el compositor jamás pinte blanco ni haya falsos positivos.
         const earlyEl = doc.getElementById ? doc.getElementById(EARLY_STYLE_ID) : null;
         const engineEl = doc.getElementById ? doc.getElementById(ENGINE_STYLE_ID) : null;
+        const shieldEl = doc.getElementById ? doc.getElementById(SHIELD_STYLE_ID) : null;
         const hadEarlyAttr = Boolean(root && root.getAttribute && root.getAttribute("data-nexo-dark-early") !== null);
         const hadCssAttr = Boolean(root && root.getAttribute && root.getAttribute("data-nexo-dark-css") !== null);
         const prevEarlyDisabled = earlyEl ? earlyEl.disabled : undefined;
         const prevEngineDisabled = engineEl ? engineEl.disabled : undefined;
+        const prevShieldDisabled = shieldEl ? shieldEl.disabled : undefined;
+        const restoreOwn = typeof suspendOwn === "function" ? suspendOwn(true) : null;
         try {
           if (earlyEl) earlyEl.disabled = true;
           if (engineEl) engineEl.disabled = true;
+          if (shieldEl) shieldEl.disabled = true;
           if (hadEarlyAttr && root.removeAttribute) root.removeAttribute("data-nexo-dark-early");
           if (hadCssAttr && root.removeAttribute) root.removeAttribute("data-nexo-dark-css");
-          for (const el of [doc.body, root]) {
+          const candidates = [doc.body, root];
+          if (doc.querySelector) {
+            const appRoot = doc.querySelector("main,#app,#root,#__next,[role=\"main\"]");
+            if (appRoot) candidates.push(appRoot);
+          }
+          for (const el of candidates) {
             if (!el) continue;
             const computed = getStyle(el);
             if (!computed) continue;
@@ -105,6 +139,9 @@
           else if (earlyEl) earlyEl.disabled = false;
           if (engineEl && prevEngineDisabled !== undefined) engineEl.disabled = prevEngineDisabled;
           else if (engineEl) engineEl.disabled = false;
+          if (shieldEl && prevShieldDisabled !== undefined) shieldEl.disabled = prevShieldDisabled;
+          else if (shieldEl) shieldEl.disabled = false;
+          if (typeof restoreOwn === "function") restoreOwn();
         }
       }
     } catch (_) {}
@@ -113,8 +150,26 @@
 
   function buildEarlyCss(bg, text) {
     return [
-      `html[data-nexo-dark-early="true"]{color-scheme:dark !important;background-color:${bg} !important;color:${text} !important;}`,
-      `html[data-nexo-dark-early="true"] body{background-color:${bg} !important;color:${text};}`
+      `:root,html,html[data-nexo-dark-early="true"]{color-scheme:dark !important;background-color:${bg} !important;color:${text} !important;}`,
+      `body,html[data-nexo-dark-early="true"] body{background-color:${bg} !important;color:${text} !important;}`
+    ].join("\n");
+  }
+
+  /**
+   * Escudo anti-destello desde el milisegundo 0 (antes del primer pintado y durante la carga
+   * de hojas externas de Dark Reader): neutraliza fondos blancos en contenedores estructurales
+   * usando `background-color` (sin borrar `background-image` ni invertir medios/canvas/SVG).
+   */
+  function buildShieldCss(bg, surface, text) {
+    const border = bg === "#000000" ? "#262626" : "#273248";
+    const linkColor = "#8ab4f8";
+    return [
+      `:root,html,body{color-scheme:dark !important;background-color:${bg} !important;color:${text} !important;}`,
+      `:where(main,article,section,header,footer,nav,aside,div,ul,ol,li,dl,dd,dt,table,thead,tbody,tfoot,tr,td,th,form,fieldset,dialog):not(${MEDIA_EXCLUSION}){background-color:${bg} !important;color:${text} !important;border-color:${border} !important;}`,
+      `:where(p,span,h1,h2,h3,h4,h5,h6,label,blockquote,small,strong,em,b,i,figcaption,summary){color:${text} !important;}`,
+      `:where(a[href]){color:${linkColor} !important;}`,
+      `:where(input,textarea,select,button):not([type="checkbox"]):not([type="radio"]):not([type="color"]){background-color:${surface} !important;color:${text} !important;border-color:${border} !important;}`,
+      `:where(${MEDIA_EXCLUSION}){filter:none !important;}`
     ].join("\n");
   }
 
@@ -127,24 +182,25 @@
       `html[data-nexo-dark-css="true"]{color-scheme:dark !important;background-color:${bg} !important;color:${text} !important;}`,
       `html[data-nexo-dark-css="true"] body{background-color:${bg} !important;color:${text} !important;}`,
       `html[data-nexo-dark-css="true"] :where(main,article,section,header,footer,nav,aside,div,p,ul,ol,li,table,tr,td,th,blockquote,dd,dt,dl){border-color:${border};}`,
-      `html[data-nexo-dark-css="true"] :where(main,article,section,header,footer,nav,aside,table,tr,td,th,dialog){background-color:transparent;color:inherit;}`,
+      `html[data-nexo-dark-css="true"] :where(main,article,section,header,footer,nav,aside,table,tr,td,th,dialog){background-color:transparent !important;color:inherit;}`,
       `html[data-nexo-dark-css="true"] :where(a[href]){color:${linkColor};}`,
       `html[data-nexo-dark-css="true"] :where(a[href]:visited){color:${visitedColor};}`,
       `html[data-nexo-dark-css="true"] :where(input,textarea,select,button):not([type="checkbox"]):not([type="radio"]):not([type="color"]){background-color:${inputBg};color:${text};border-color:${border};}`,
       `html[data-nexo-dark-css="true"] :where(pre,code){background-color:${surface};color:${text};border-color:${border};}`,
       /* Exclusiones seguras: nunca invertir ni romper medios, canvas, SVG, editores, PDF ni widgets de pago/auth. */
-      `html[data-nexo-dark-css="true"] :where(img,picture,video,canvas,svg,iframe,embed,object,[contenteditable="true"],.monaco-editor,.CodeMirror,.cm-editor,.ProseMirror,.ql-editor,.StripeElement,[data-payment],embed[type="application/pdf"]){filter:none !important;}`
+      `html[data-nexo-dark-css="true"] :where(${MEDIA_EXCLUSION}){filter:none !important;}`
     ].join("\n");
   }
 
   /**
-   * ¿Basta la capa CSS ligera o hace falta Dark Reader? Se mide con la capa ya
-   * puesta: si quedan bloques grandes con fondo claro opaco (tarjetas,
-   * cabeceras, tablas) o mucho texto oscuro explícito (ilegible sobre fondo
-   * oscuro), la página necesita la adaptación profunda. Acotado a pocos
-   * cientos de elementos para no bloquear el hilo.
+   * ¿Basta la capa CSS ligera o hace falta Dark Reader? Se mide con la capa CSS
+   * ligera puesta (suspendiendo el escudo temprano para ver los colores reales
+   * de los contenedores): si quedan bloques grandes con fondo claro opaco
+   * (tarjetas, cabeceras, tablas) o mucho texto oscuro explícito (ilegible sobre
+   * fondo oscuro), la página necesita la adaptación profunda.
    */
-  function needsDeepAdaptation(doc, win) {
+  function needsDeepAdaptation(doc, win, suspendShield) {
+    const restoreShield = typeof suspendShield === "function" ? suspendShield() : null;
     try {
       const body = doc && doc.body;
       if (!body || typeof body.querySelectorAll !== "function") return false;
@@ -180,6 +236,8 @@
     } catch (_) {
       // Ante la duda, la adaptación completa: mejor legible que rápido.
       return true;
+    } finally {
+      if (typeof restoreShield === "function") restoreShield();
     }
   }
 
@@ -206,6 +264,7 @@
       excluded: false,
       activeEngine: "none", // "none" | "native" | "css" | "dark_reader"
       earlyActive: false,
+      shieldActive: false,
       domHooked: false,
       // Configuración síncrona de Nexo (document_start): ya no hace falta adivinar con prefers-color-scheme.
       booted: false,
@@ -217,9 +276,82 @@
     };
     let themeObserver = null;
     let themeTimer = 0;
+    let rootObserver = null;
+    let handoffTimer = 0;
+    let handoffChecks = 0;
     let configRevision = 0;
     let darkReaderLoad = null;
     let scheduledRevision = -1;
+
+    // Hojas construidas (adoptedStyleSheets): funcionan antes de que exista `<html>` y sortean cualquier CSP.
+    const adoptedSheets = { early: null, shield: null, engine: null };
+
+    function supportsAdoptedSheets() {
+      try {
+        const Ctor = (win && win.CSSStyleSheet) || (typeof CSSStyleSheet === "function" ? CSSStyleSheet : null);
+        return Boolean(Ctor && doc && Array.isArray(doc.adoptedStyleSheets));
+      } catch (_) {
+        return false;
+      }
+    }
+
+    function setAdoptedSheet(slot, css) {
+      if (!supportsAdoptedSheets()) return false;
+      try {
+        const Ctor = (win && win.CSSStyleSheet) || CSSStyleSheet;
+        let sheet = adoptedSheets[slot];
+        if (!css) {
+          if (sheet) {
+            doc.adoptedStyleSheets = doc.adoptedStyleSheets.filter(item => item !== sheet);
+          }
+          return true;
+        }
+        if (!sheet) {
+          sheet = new Ctor();
+          adoptedSheets[slot] = sheet;
+        }
+        if (sheet.__nexoCss !== css) {
+          sheet.replaceSync(css);
+          sheet.__nexoCss = css;
+        }
+        // Mantener al final de adoptedStyleSheets para prevalecer en la cascada sin duplicar entradas.
+        const current = doc.adoptedStyleSheets;
+        if (current[current.length - 1] !== sheet) {
+          doc.adoptedStyleSheets = current.filter(item => item !== sheet).concat([sheet]);
+        }
+        return true;
+      } catch (_) {
+        return false;
+      }
+    }
+
+    function suspendAdoptedSheets(includeAll) {
+      if (!supportsAdoptedSheets()) return null;
+      const slots = includeAll ? ["early", "shield", "engine"] : ["shield"];
+      const removed = [];
+      try {
+        const active = slots.map(slot => adoptedSheets[slot]).filter(Boolean);
+        if (!active.length) return null;
+        const before = doc.adoptedStyleSheets;
+        const filtered = before.filter(item => {
+          if (active.includes(item)) {
+            removed.push(item);
+            return false;
+          }
+          return true;
+        });
+        if (!removed.length) return null;
+        doc.adoptedStyleSheets = filtered;
+        return () => {
+          try {
+            const cur = doc.adoptedStyleSheets.filter(item => !removed.includes(item));
+            doc.adoptedStyleSheets = cur.concat(removed);
+          } catch (_) {}
+        };
+      } catch (_) {
+        return null;
+      }
+    }
 
     function removeStyle(id) {
       try {
@@ -263,14 +395,76 @@
       } catch (_) {}
     }
 
-    function applyEarly(enabled) {
-      if (!doc || !doc.documentElement) return;
-      state.earlyActive = Boolean(enabled);
+    function stopRootWatch() {
+      if (rootObserver) {
+        try { rootObserver.disconnect(); } catch (_) {}
+        rootObserver = null;
+      }
+    }
+
+    /**
+     * En Chromium `addDocumentStartJavaScript` corre antes de que el parser cree `<html>`.
+     * `adoptedStyleSheets` ya pinta oscuro al instante; este observador sella además los
+     * atributos, el `<meta color-scheme>` y los `<style>` de respaldo en cuanto nace `<html>`.
+     */
+    function watchRootCreation() {
+      if (rootObserver || !doc || typeof win.MutationObserver !== "function") return;
+      if (doc.documentElement && doc.head) return;
       try {
-        if (enabled) {
+        rootObserver = new win.MutationObserver(() => {
+          if (!state.want || state.excluded) {
+            stopRootWatch();
+            return;
+          }
+          if (doc.documentElement) {
+            syncDomNodesForCurrentState();
+            if (doc.head) stopRootWatch();
+          }
+        });
+        rootObserver.observe(doc, { childList: true, subtree: true });
+      } catch (_) {
+        rootObserver = null;
+      }
+    }
+
+    function syncDomNodesForCurrentState() {
+      if (!doc || !doc.documentElement) return;
+      if (state.earlyActive) {
+        try {
           doc.documentElement.setAttribute("data-nexo-dark-early", "true");
           upsertStyle(EARLY_STYLE_ID, buildEarlyCss(state.background, state.text));
           setMetaColorScheme(true);
+        } catch (_) {}
+      }
+      if (state.shieldActive) {
+        try {
+          if (!supportsAdoptedSheets()) {
+            upsertStyle(SHIELD_STYLE_ID, buildShieldCss(state.background, state.surface, state.text));
+          }
+        } catch (_) {}
+      }
+      if (state.activeEngine === "css") {
+        try {
+          doc.documentElement.setAttribute("data-nexo-dark-css", "true");
+          upsertStyle(ENGINE_STYLE_ID, buildNexoCss(state.background, state.surface, state.text));
+        } catch (_) {}
+      }
+    }
+
+    function applyEarly(enabled) {
+      state.earlyActive = Boolean(enabled);
+      const css = enabled ? buildEarlyCss(state.background, state.text) : null;
+      setAdoptedSheet("early", css);
+      if (!doc || !doc.documentElement) {
+        if (enabled) watchRootCreation();
+        return;
+      }
+      try {
+        if (enabled) {
+          doc.documentElement.setAttribute("data-nexo-dark-early", "true");
+          upsertStyle(EARLY_STYLE_ID, css);
+          setMetaColorScheme(true);
+          if (!doc.head) watchRootCreation();
         } else {
           doc.documentElement.removeAttribute("data-nexo-dark-early");
           removeStyle(EARLY_STYLE_ID);
@@ -279,11 +473,32 @@
       } catch (_) {}
     }
 
+    function applyShield(enabled) {
+      state.shieldActive = Boolean(enabled);
+      const css = enabled ? buildShieldCss(state.background, state.surface, state.text) : null;
+      const adopted = setAdoptedSheet("shield", css);
+      if (!enabled) {
+        removeStyle(SHIELD_STYLE_ID);
+        return;
+      }
+      if (!adopted) {
+        if (doc && doc.documentElement) upsertStyle(SHIELD_STYLE_ID, css);
+        else watchRootCreation();
+      }
+    }
+
+    function stopHandoff() {
+      if (handoffTimer) clearTimeout(handoffTimer);
+      handoffTimer = 0;
+      handoffChecks = 0;
+    }
+
     function darkReaderActive() {
       return state.activeEngine === "dark_reader";
     }
 
     function disableDarkReader() {
+      stopHandoff();
       try {
         const dr = getDarkReader();
         if (dr && typeof dr.disable === "function") dr.disable();
@@ -291,6 +506,7 @@
     }
 
     function disableCss() {
+      setAdoptedSheet("engine", null);
       try {
         if (doc && doc.documentElement) doc.documentElement.removeAttribute("data-nexo-dark-css");
         removeStyle(ENGINE_STYLE_ID);
@@ -309,6 +525,9 @@
       state.want = false;
       state.activeEngine = "none";
       state.assessed = false;
+      stopHandoff();
+      stopRootWatch();
+      applyShield(false);
       applyEarly(false);
       disableCss();
       disableDarkReader();
@@ -316,18 +535,55 @@
     }
 
     function applyCssLayer() {
-      if (!doc || !doc.documentElement) return;
       if (darkReaderActive()) disableDarkReader();
-      doc.documentElement.setAttribute("data-nexo-dark-css", "true");
-      upsertStyle(ENGINE_STYLE_ID, buildNexoCss(state.background, state.surface, state.text));
+      const css = buildNexoCss(state.background, state.surface, state.text);
+      setAdoptedSheet("engine", css);
       state.activeEngine = "css";
+      if (!doc || !doc.documentElement) {
+        watchRootCreation();
+        return;
+      }
+      try {
+        doc.documentElement.setAttribute("data-nexo-dark-css", "true");
+        upsertStyle(ENGINE_STYLE_ID, css);
+      } catch (_) {}
     }
 
     function goNative() {
+      stopHandoff();
+      stopRootWatch();
+      applyShield(false);
       applyEarly(false);
       disableCss();
       if (darkReaderActive()) disableDarkReader();
       state.activeEngine = "native";
+    }
+
+    function preloadDarkReaderIfNeeded() {
+      if (typeof loadDarkReader !== "function" || getDarkReader() || darkReaderLoad) return;
+      darkReaderLoad = Promise.resolve().then(loadDarkReader).catch(() => false)
+        .finally(() => { darkReaderLoad = null; });
+    }
+
+    function releaseShieldAfterDarkReader() {
+      stopHandoff();
+      if (!state.shieldActive) return;
+      if (!hasExternalStylesheets(doc) || hasDarkReaderOutput(doc)) {
+        applyShield(false);
+        return;
+      }
+      const revision = configRevision;
+      const poll = () => {
+        handoffTimer = 0;
+        if (revision !== configRevision || !darkReaderActive()) return;
+        handoffChecks++;
+        if (hasDarkReaderOutput(doc) || handoffChecks * 50 >= DR_HANDOFF_MAX_MS) {
+          applyShield(false);
+          return;
+        }
+        handoffTimer = setTimeout(poll, 50);
+      };
+      handoffTimer = setTimeout(poll, 50);
     }
 
     function enableDarkReaderLayer() {
@@ -338,6 +594,9 @@
           if (typeof reader.setFetchMethod === "function" && typeof fetch === "function") {
             reader.setFetchMethod(url => fetch(url, { credentials: "omit" }));
           }
+          // Mantener el escudo oscuro mientras Dark Reader descarga y transforma CSS externos.
+          const externalCss = hasExternalStylesheets(doc);
+          if (externalCss) applyShield(true);
           reader.enable({
             brightness: 100,
             contrast: 95,
@@ -347,6 +606,8 @@
           });
           disableCss();
           state.activeEngine = "dark_reader";
+          if (externalCss) releaseShieldAfterDarkReader();
+          else applyShield(false);
           return true;
         } catch (_) {
           return false;
@@ -354,11 +615,15 @@
       };
 
       if (dr && typeof dr.enable === "function") {
-        if (!runEnable(dr) && state.activeEngine !== "native") applyCssLayer();
+        if (!runEnable(dr) && state.activeEngine !== "native") {
+          applyShield(false);
+          applyCssLayer();
+        }
         return;
       }
       if (typeof loadDarkReader === "function") {
-        // Mientras llega Dark Reader, la capa CSS mantiene la página oscura (sin destello).
+        // Mientras llega Dark Reader, el escudo + capa CSS mantienen la página oscura sin destello.
+        applyShield(true);
         if (state.activeEngine === "none") applyCssLayer();
         const revision = configRevision;
         if (scheduledRevision === revision) return;
@@ -373,12 +638,17 @@
               !(state.strategy === "dark_reader" || (state.strategy === "hybrid" && state.deep))) return;
           const loaded = getDarkReader();
           if (ok && loaded && typeof loaded.enable === "function") {
-            if (!runEnable(loaded)) applyCssLayer();
-          } else if (state.activeEngine !== "css") {
-            applyCssLayer();
+            if (!runEnable(loaded)) {
+              applyShield(false);
+              applyCssLayer();
+            }
+          } else {
+            applyShield(false);
+            if (state.activeEngine !== "css") applyCssLayer();
           }
         });
       } else {
+        applyShield(false);
         applyCssLayer();
       }
     }
@@ -395,6 +665,8 @@
     function assess() {
       if (!state.want || state.excluded) return state.activeEngine;
       if (isPdfDocument(doc)) {
+        stopHandoff();
+        applyShield(false);
         applyEarly(false);
         disableCss();
         disableDarkReader();
@@ -402,7 +674,7 @@
         return state.activeEngine;
       }
       if (darkReaderActive()) return state.activeEngine;
-      if (!state.oled && detectNativeDark(doc, win)) {
+      if (!state.oled && detectNativeDark(doc, win, suspendAdoptedSheets)) {
         goNative();
         state.assessed = true;
         return state.activeEngine;
@@ -411,6 +683,7 @@
       if (state.strategy === "css") {
         applyEarly(true);
         applyCssLayer();
+        applyShield(false);
         return state.activeEngine;
       }
       if (state.strategy === "dark_reader") {
@@ -421,8 +694,23 @@
       // Híbrido: CSS ligero y, solo si la página lo necesita, Dark Reader.
       applyEarly(true);
       applyCssLayer();
-      state.deep = needsDeepAdaptation(doc, win);
-      if (state.deep && typeof loadDarkReader === "function") enableDarkReaderLayer();
+      const suspendShield = () => {
+        const shieldEl = doc && doc.getElementById ? doc.getElementById(SHIELD_STYLE_ID) : null;
+        const prevDisabled = shieldEl ? shieldEl.disabled : undefined;
+        if (shieldEl) shieldEl.disabled = true;
+        const restoreAdopted = suspendAdoptedSheets(false);
+        return () => {
+          if (shieldEl && prevDisabled !== undefined) shieldEl.disabled = prevDisabled;
+          else if (shieldEl) shieldEl.disabled = false;
+          if (typeof restoreAdopted === "function") restoreAdopted();
+        };
+      };
+      state.deep = needsDeepAdaptation(doc, win, suspendShield);
+      if (state.deep && typeof loadDarkReader === "function") {
+        enableDarkReaderLayer();
+      } else {
+        applyShield(false);
+      }
       return state.activeEngine;
     }
 
@@ -433,9 +721,12 @@
       }
       if (isPdfDocument(doc)) return assess();
       if (!domReady()) {
-        // document_start / carga: capa completa desde el primer pintado; la decisión fina llega con el DOM.
+        // document_start / carga: escudo oscuro instantáneo (adoptedStyleSheets + capa CSS)
+        // desde el milisegundo 0, antes del primer pintado; la decisión fina llega con el DOM.
         applyEarly(true);
+        applyShield(true);
         if (!darkReaderActive()) applyCssLayer();
+        if (state.strategy === "dark_reader") preloadDarkReaderIfNeeded();
         return state.activeEngine;
       }
       return assess();
@@ -461,6 +752,7 @@
     }
 
     const onDomReady = () => {
+      stopRootWatch();
       if (!state.want || state.excluded) return;
       assess();
       watchTheme();
@@ -545,9 +837,9 @@
     /**
      * Arranque en document_start. Nexo inyecta antes (o justo después) la
      * política de este sitio (`__nexoDarkBoot`): modo, colores, estrategia y
-     * excepción. Con ella la capa oscura completa está desde el primer
-     * pintado y un sitio excluido no parpadea en oscuro. Sin ella (marcos,
-     * pruebas) se usa `prefers-color-scheme`, que Nexo también fija por sitio.
+     * excepción. Con ella el escudo oscuro instantáneo está desde el primer
+     * pintado (incluso antes de que exista `<html>`) y un sitio excluido no
+     * parpadea en oscuro. Sin ella (marcos, pruebas) se usa `prefers-color-scheme`.
      */
     function bootstrapEarly() {
       const boot = consumeBoot();
@@ -569,6 +861,7 @@
         if (!win || typeof win.matchMedia !== "function") return false;
         if (win.matchMedia("(prefers-color-scheme: dark)").matches) {
           applyEarly(true);
+          if (!domReady()) applyShield(true);
           return true;
         }
       } catch (_) {}
@@ -582,7 +875,7 @@
       assess,
       disable,
       bootstrapEarly,
-      detectNativeDark: () => detectNativeDark(doc, win),
+      detectNativeDark: () => detectNativeDark(doc, win, suspendAdoptedSheets),
       needsDeepAdaptation: () => needsDeepAdaptation(doc, win),
       isPdfDocument: () => isPdfDocument(doc)
     };
@@ -591,11 +884,13 @@
   const api = Object.freeze({
     EARLY_STYLE_ID,
     ENGINE_STYLE_ID,
+    SHIELD_STYLE_ID,
     parseColor,
     luminance,
     detectNativeDark,
     isPdfDocument,
     buildEarlyCss,
+    buildShieldCss,
     buildNexoCss,
     needsDeepAdaptation,
     BOOT_KEY,

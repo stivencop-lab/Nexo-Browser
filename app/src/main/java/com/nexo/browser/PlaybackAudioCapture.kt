@@ -304,10 +304,11 @@ class PlaybackCaptureService : Service() {
             main.post(playbackWatch)
             Thread({
                 runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO) }
-                // Bloques de 100 ms en el formato nativo del mezclador, remuestreados a 16 kHz mono PCM16.
-                val rawChunkBytes = (spec.sampleRate / 10) * spec.channels * 2
+                // Bloques de 60 ms en el formato nativo del mezclador, remuestreados a 16 kHz mono PCM16.
+                val rawChunkBytes = ((spec.sampleRate * 60) / 1000) * spec.channels * 2
                 val buffer = ByteArray(rawChunkBytes)
-                val gain = PlaybackPcm.Gain(target = 16000, maxGain = 12f, floor = 48)
+                val speechFilter = PlaybackPcm.SpeechFilter()
+                val gain = PlaybackPcm.Gain(target = 13000, maxGain = 4.5f, floor = 220)
                 val queued = java.util.concurrent.atomic.AtomicInteger()
                 var signal = false
                 var playingSilenceMs = 0L
@@ -338,9 +339,11 @@ class PlaybackCaptureService : Service() {
                         }
                         val heard = PlaybackPcm.hasWeakSignal(pcm16k, floor = 24)
                         signal = signal || heard
-                        if (chunkPeak > 16) gain.apply(pcm16k)
-                        // Cola acotada: con el hilo principal ocupado se descarta audio en vez de acumularlo.
-                        if (queued.incrementAndGet() > 80) queued.decrementAndGet()
+                        // Atenuar subgraves/bombos musicales antes de ajustar ganancia y enviar a Deepgram.
+                        speechFilter.apply(pcm16k)
+                        gain.apply(pcm16k)
+                        // Cola acotada (~600 ms): mantiene sincronización estricta si el hilo principal se ocupa.
+                        if (queued.incrementAndGet() > 10) queued.decrementAndGet()
                         else main.post {
                             queued.decrementAndGet()
                             if (running && LiveCaptions.matchesCapture(grant.session, grant.token)) {

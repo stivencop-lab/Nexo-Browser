@@ -15,6 +15,7 @@ object MediaSitePrefs {
     private const val KEY_CAPTION_FONT = "caption_font"
     private const val KEY_DEFAULT_OFFSET_MS = "default_caption_offset_ms"
     private const val KEY_AUTO_ROTATE = "fullscreen_auto_rotate"
+    private const val KEY_PREFER_NEXO_PLAYER = "prefer_nexo_player"
     private const val MAX_SITES = 300
 
     const val BG_INHERIT = "inherit"
@@ -98,6 +99,13 @@ object MediaSitePrefs {
 
     fun setAutoRotate(context: Context, enabled: Boolean) =
         prefs(context).edit().putBoolean(KEY_AUTO_ROTATE, enabled).apply()
+
+    /** Usar automáticamente el Reproductor Nexo al entrar en pantalla completa desde la web. */
+    fun preferNexoPlayer(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_PREFER_NEXO_PLAYER, false)
+
+    fun setPreferNexoPlayer(context: Context, enabled: Boolean) =
+        prefs(context).edit().putBoolean(KEY_PREFER_NEXO_PLAYER, enabled).apply()
 
     fun captionFont(context: Context): String =
         prefs(context).getString(KEY_CAPTION_FONT, FONT_SANS)?.takeIf { it in setOf(FONT_SANS, FONT_SERIF, FONT_MONO) } ?: FONT_SANS

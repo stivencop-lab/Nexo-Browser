@@ -366,4 +366,168 @@ class CaptionProtocolTest {
         text.resetTranslations()
         assertFalse(text.hasTranslation(seg.id))
     }
+
+    @Test fun japaneseAndUnspacedScriptsSegmentJoinAndDraftWithoutSpaces() {
+        // 8 caracteres japoneses equivalen a ~4 palabras: cierra en pausa y se une sin espacios.
+        assertEquals(4, CaptionProtocol.effectiveWordCount("今日はいい天気だ"))
+        assertEquals("今日はいい天気ですね。", CaptionProtocol.joinCaptionParts("今日はいい", "天気ですね。"))
+        assertEquals("ja", CaptionProtocol.inferScriptLanguage("今日は天気"))
+        assertEquals("ko", CaptionProtocol.inferScriptLanguage("안녕하세요"))
+        assertNull(CaptionProtocol.inferScriptLanguage("Hello world"))
+
+        val text = CaptionText()
+        text.onSpeechTranscript(CaptionProtocol.Transcript("今日はいい", isFinal = true, speechFinal = false))
+        text.onSpeechTranscript(CaptionProtocol.Transcript("天気ですね", isFinal = false, speechFinal = false))
+        assertEquals("今日はいい天気ですね", text.draftText)
+        text.setDraftTranslation("今日はいい", "Hoy hace buen")
+        assertEquals("Hoy hace buen", text.view("translated", translating = true).pending)
+
+        text.onSpeechTranscript(CaptionProtocol.Transcript("天気ですね", isFinal = true, speechFinal = true))
+        val unit = text.takeUnits(0L).single()
+        assertEquals("今日はいい天気ですね", unit.text)
+
+        val dom = DomCaptionTracker()
+        dom.update("今日は本当にいい天気です")
+        val next = dom.update("いい天気ですね明日も")
+        assertEquals(listOf("F:今日は本当にいい天気です", "I:ね明日も"), texts(next))
+    }
+
+    @Test fun antiHallucinationFilterDropsMusicNoiseAndKeepsRealSpeech() {
+        val musicBracket = CaptionProtocol.Transcript("[♪ Music ♪]", isFinal = true, speechFinal = true, confidence = 0.95)
+        assertNull(CaptionProtocol.filterTranscript(musicBracket, recentSpeech = false))
+
+        val musicLoop = CaptionProtocol.Transcript("あああああ", isFinal = true, speechFinal = true, confidence = 0.72)
+        assertNull(CaptionProtocol.filterTranscript(musicLoop, recentSpeech = false))
+
+        val syllableLoop = CaptionProtocol.Transcript("la la la la", isFinal = true, speechFinal = true, confidence = 0.70)
+        assertNull(CaptionProtocol.filterTranscript(syllableLoop, recentSpeech = false))
+
+        val lowConfidence = CaptionProtocol.Transcript("some random noise", isFinal = true, speechFinal = true, confidence = 0.35)
+        assertNull(CaptionProtocol.filterTranscript(lowConfidence, recentSpeech = true))
+
+        val ghostOutro = CaptionProtocol.Transcript("ご視聴ありがとうございました", isFinal = true, speechFinal = true, confidence = 0.75)
+        assertNull(CaptionProtocol.filterTranscript(ghostOutro, recentSpeech = false))
+
+        val realJapanese = CaptionProtocol.Transcript("今日は東京に行きます。", isFinal = true, speechFinal = true, confidence = 0.92, detectedLanguage = "ja")
+        assertEquals(realJapanese, CaptionProtocol.filterTranscript(realJapanese, recentSpeech = false))
+
+        val realThanks = CaptionProtocol.Transcript("Thank you for watching.", isFinal = true, speechFinal = true, confidence = 0.96)
+        assertEquals(realThanks, CaptionProtocol.filterTranscript(realThanks, recentSpeech = true))
+    }
+
+    @Test fun explicitSourceLanguageAndSameLanguageShortCircuit() {
+        assertTrue(CaptionProtocol.listenUrl("ja").contains("filler_words=false"))
+        assertTrue(CaptionProtocol.googleBatchUrl("ja").contains("sl=ja"))
+        assertTrue(CaptionProtocol.googleBatchUrl("multi").contains("sl=auto"))
+        assertTrue(CaptionProtocol.deeplBatchBody(listOf("こんにちは"), "es", "ja").contains("&source_lang=JA"))
+        assertFalse(CaptionProtocol.deeplBatchBody(listOf("hi"), "es", "multi").contains("source_lang"))
+        assertTrue(CaptionProtocol.aiSystemPrompt("Spanish", "Japanese").contains("from Japanese into Spanish"))
+        assertTrue(CaptionProtocol.sameLanguage("ja-JP", "ja"))
+        assertFalse(CaptionProtocol.sameLanguage("ja", "es"))
+        assertFalse(CaptionProtocol.sameLanguage("multi", "es"))
+    }
+
+    @Test fun parsesSpeechStartedDetectedLanguageAndDeduplicatesInterimBoundary() {
+        val started = CaptionProtocol.parseMessage("""{"type":"SpeechStarted","timestamp":1.25}""")
+        assertTrue(started is CaptionProtocol.StreamMessage.SpeechStarted)
+
+        val res = CaptionProtocol.parseResult(
+            """{"type":"Results","is_final":true,"speech_final":true,"channel":{"alternatives":[{"transcript":"こんにちは","confidence":0.94,"languages":["ja"],"words":[{"word":"こんにちは","start":0.1,"end":0.8,"confidence":0.95,"language":"ja"}]}]}}"""
+        )!!
+        assertEquals("ja", res.detectedLanguage)
+        assertEquals(0.94, res.confidence, 0.001)
+
+        // Jitter en el límite: si la palabra final coincide con la primera del borrador dentro de 0,15 s, no se repite.
+        val text = CaptionText()
+        val w1 = CaptionProtocol.Word("hello", 0.10, 0.40, null)
+        val w2 = CaptionProtocol.Word("world", 0.45, 0.70, null)
+        val w3 = CaptionProtocol.Word("today", 0.80, 1.10, null)
+        text.onSpeechTranscript(CaptionProtocol.Transcript("hello world today", false, false, listOf(w1, w2, w3), 1.15))
+        text.onSpeechTranscript(CaptionProtocol.Transcript("hello world", true, false, listOf(w1, w2.copy(end = 0.65)), 0.65))
+        assertEquals("today", text.interimText)
+    }
+
+    @Test fun batcherRetainDropsOffscreenUnits() {
+        val batcher = TranslationBatcher(delayMs = 0, maxChars = 500, maxLines = 10)
+        batcher.add(TranslationBatcher.Item(1, "old"), now = 100)
+        batcher.add(TranslationBatcher.Item(2, "visible"), now = 110)
+        batcher.retain { it.id == 2L }
+        assertEquals(listOf(2L), batcher.take(120)!!.map { it.id })
+    }
+
+    @Test fun japaneseCleanupStripsAsrSpacesAndInlineMusicTags() {
+        assertEquals("今日は学校に行きました。", CaptionProtocol.cleanTranscriptText("今日 は 学校 に 行き ました 。"))
+        assertEquals("本当にありがとう", CaptionProtocol.cleanTranscriptText("[Music] ♪ 本当 に ありがとう (拍手)"))
+        assertEquals("Hello world today", CaptionProtocol.cleanTranscriptText("♪ Hello [Music] world today"))
+        assertEquals("今日はいい天気です", CaptionProtocol.normalizeCacheText("今日はいい天気です。"))
+        assertEquals("Hello world", CaptionProtocol.normalizeCacheText("Hello world."))
+    }
+
+    @Test fun preferredAutoLanguageDetectsPredominantlyJapaneseAndKoreanTitles() {
+        assertEquals("ja", CaptionProtocol.preferredAutoLanguage("【アニメ】進撃の巨人 第1話"))
+        assertEquals("ko", CaptionProtocol.preferredAutoLanguage("한국어 뉴스 생방송"))
+        assertEquals("multi", CaptionProtocol.preferredAutoLanguage("Reviewing 進撃の巨人 Episode 1 in English"))
+        assertEquals("multi", CaptionProtocol.preferredAutoLanguage("Cómo aprender programación"))
+    }
+
+    @Test fun antiHallucinationPrunesEdgeNoiseAndBlocksMusicPairAndCrossSegmentLoops() {
+        // Bucle de 2 palabras / par repetido típico de canciones.
+        val pairLoop = CaptionProtocol.Transcript("oh yeah oh yeah", isFinal = true, speechFinal = true, confidence = 0.85)
+        assertNull(CaptionProtocol.filterTranscript(pairLoop, recentSpeech = false))
+
+        val doubleWord = CaptionProtocol.Transcript("la la", isFinal = true, speechFinal = true, confidence = 0.80)
+        assertNull(CaptionProtocol.filterTranscript(doubleWord, recentSpeech = false))
+
+        // Parcial flojo durante música (sin voz confirmada reciente) nunca parpadea en pantalla.
+        val weakInterim = CaptionProtocol.Transcript("okay", isFinal = false, speechFinal = false, confidence = 0.65)
+        assertNull(CaptionProtocol.filterTranscript(weakInterim, recentSpeech = false))
+
+        // Palabra fantasma de bajísima confianza (< 0.35) pegada al inicio de una frase real se recorta.
+        val withEdgeNoise = CaptionProtocol.Transcript(
+            text = "uh Today we build",
+            isFinal = true,
+            speechFinal = true,
+            words = listOf(
+                CaptionProtocol.Word("uh", 0.0, 0.1, null, confidence = 0.20),
+                CaptionProtocol.Word("Today", 0.2, 0.5, null, confidence = 0.96),
+                CaptionProtocol.Word("we", 0.5, 0.6, null, confidence = 0.95),
+                CaptionProtocol.Word("build", 0.6, 0.9, null, confidence = 0.94)
+            ),
+            confidence = 0.88
+        )
+        val cleaned = CaptionProtocol.filterTranscript(withEdgeNoise, recentSpeech = true)!!
+        assertEquals("Today we build", cleaned.text)
+        assertEquals(3, cleaned.words.size)
+
+        // Bucle entre segmentos consecutivos durante música continua.
+        val guard = CaptionProtocol.HallucinationLoopGuard(windowMs = 12_000L)
+        assertFalse(guard.shouldSuppress("Thank you.", confidence = 0.85, nowMs = 1_000L))
+        assertTrue("segunda repetición dudosa en <12 s se descarta",
+            guard.shouldSuppress("Thank you!", confidence = 0.85, nowMs = 4_000L))
+        assertFalse("pasada la ventana vuelve a aceptarse",
+            guard.shouldSuppress("Thank you.", confidence = 0.85, nowMs = 20_000L))
+    }
+
+    @Test fun incompleteJapaneseAndLatinClausesWaitForPredicateBeforeTranslating() {
+        assertTrue(CaptionText.endsWithIncompleteClause("今日は学校に"))
+        assertTrue(CaptionText.endsWithIncompleteClause("それは本当じゃ"))
+        assertTrue(CaptionText.endsWithIncompleteClause("I went home because"))
+        assertFalse(CaptionText.endsWithIncompleteClause("今日は学校に行きませんでした。"))
+
+        // En japonés SOV, una pausa breve tras «に» o «じゃ» NO corta la frase antes de la negación «ない».
+        val text = CaptionText()
+        text.onSpeechTranscript(CaptionProtocol.Transcript("それは本当じゃ", isFinal = true, speechFinal = true))
+        assertTrue("no debe traducir aún la cláusula inconclusa", text.takeUnits(0L).isEmpty())
+        text.onSpeechTranscript(CaptionProtocol.Transcript("ないと思います。", isFinal = true, speechFinal = true))
+        val unit = text.takeUnits(10L).single()
+        assertEquals("それは本当じゃないと思います。", unit.text)
+
+        // Un borrador anticipado diminuto no congela una frase larga que ya cambió de sentido.
+        val stale = CaptionText()
+        stale.onSpeechTranscript(CaptionProtocol.Transcript("今日は雨が", isFinal = false, speechFinal = false))
+        stale.setDraftTranslation("今日は雨が", "Hoy la lluvia")
+        stale.onSpeechTranscript(CaptionProtocol.Transcript("今日は雨が降らないと思いますから傘は要りません", isFinal = false, speechFinal = false))
+        assertEquals("Hoy la lluvia no debe congelarse sobre la frase larga negada",
+            "今日は雨が降らないと思いますから傘は要りません", stale.view("translated", translating = true).pending)
+    }
 }

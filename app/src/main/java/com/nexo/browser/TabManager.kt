@@ -1187,6 +1187,14 @@ object TabManager {
             if (success) {
                 // Protección local también en pestañas privadas/Burner (sin caché ni IA en la nube).
                 com.nexo.browser.shield.MalwareScan.onPageLoaded(requireContext(), tab)
+                // Detección local de idioma para sugerir traducción (nunca en privado/Burner/proxy).
+                TranslatorManager.inspectSession(
+                    context = requireContext(),
+                    session = session,
+                    url = tab.url,
+                    isPrivate = tab.isPrivate,
+                    hasProxy = tab.networkProfile?.let { it.type != "direct" } == true
+                )
                 if (!tab.isPrivate) {
                     HistoryStore.add(
                         requireContext(),
