@@ -12,6 +12,7 @@
     <string name="empty_downloads">Tus descargas aparecerán aquí</string>
     <string name="back">Volver</string>
     <string name="mini_video">Mini video</string>
+    <string name="nexo_player_chip">Reproductor</string>
     <string name="empty_extensions">Aún no tienes extensiones. Explora la tienda para instalar la primera.</string>
     <string name="seek_backward">Retroceder 10 segundos</string>
     <string name="seek_forward">Avanzar 10 segundos</string>

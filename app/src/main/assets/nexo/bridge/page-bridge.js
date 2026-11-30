@@ -489,6 +489,8 @@
       return;
     }
 
+    if (nexoPlayerActive) setNexoPlayerMode(false, false);
+
     if (!wasActive) {
       pipResumeAttempts = [];
       pipUserPaused = false;
@@ -517,8 +519,111 @@
     }
   }
 
+  // ---------------------------------------------------------------
+  // Reproductor nativo HTML5 de Nexo (modo cine)
+  // ---------------------------------------------------------------
+
+  let nexoPlayerActive = false;
+  let nexoPlayerTarget = null;
+  let nexoPlayerAncestors = [];
+  let nexoPlayerPrevControls = null;
+
+  function clearNexoPlayerIsolation() {
+    try {
+      if (document.documentElement) document.documentElement.classList.remove("nexo-player-root");
+    } catch (_) {}
+    if (nexoPlayerTarget) {
+      try { nexoPlayerTarget.classList.remove("nexo-player-video"); } catch (_) {}
+      if (nexoPlayerPrevControls !== null && String(nexoPlayerTarget.tagName || "").toUpperCase() === "VIDEO") {
+        try { nexoPlayerTarget.controls = nexoPlayerPrevControls; } catch (_) {}
+      }
+    }
+    for (const ancestor of nexoPlayerAncestors) {
+      try { ancestor.classList.remove("nexo-player-ancestor"); } catch (_) {}
+    }
+    nexoPlayerTarget = null;
+    nexoPlayerAncestors = [];
+    nexoPlayerPrevControls = null;
+  }
+
+  function applyNexoPlayerIsolation(target) {
+    if (!target || !document.documentElement) return;
+    const ancestors = ancestorsFor(target);
+    if (target === nexoPlayerTarget &&
+        ancestors.length === nexoPlayerAncestors.length &&
+        ancestors.every((a, i) => a === nexoPlayerAncestors[i]) &&
+        target.isConnected &&
+        nexoPlayerAncestors.every(a => a.isConnected && a.classList.contains("nexo-player-ancestor")) &&
+        target.classList.contains("nexo-player-video")) {
+      document.documentElement.classList.add("nexo-player-root");
+      return;
+    }
+    clearNexoPlayerIsolation();
+    nexoPlayerTarget = target;
+    nexoPlayerAncestors = ancestors;
+    for (const ancestor of nexoPlayerAncestors) ancestor.classList.add("nexo-player-ancestor");
+    target.classList.add("nexo-player-video");
+    if (String(target.tagName || "").toUpperCase() === "VIDEO") {
+      try {
+        nexoPlayerPrevControls = Boolean(target.controls);
+        target.controls = false;
+      } catch (_) {}
+    }
+    document.documentElement.classList.add("nexo-player-root");
+  }
+
+  function pickPlayerIframe() {
+    let best = null;
+    let bestArea = 0;
+    try {
+      const frames = document.querySelectorAll("iframe");
+      for (const frame of frames) {
+        const rect = frame.getBoundingClientRect ? frame.getBoundingClientRect() : null;
+        if (!rect || rect.width < 200 || rect.height < 120) continue;
+        const area = rect.width * rect.height;
+        if (area > bestArea) { best = frame; bestArea = area; }
+      }
+    } catch (_) {}
+    return best;
+  }
+
+  function setNexoPlayerMode(active, shouldPlay) {
+    nexoPlayerActive = active === true;
+    if (!nexoPlayerActive) {
+      clearNexoPlayerIsolation();
+      lastStateKey = "";
+      scheduleVideoReport();
+      return;
+    }
+    const video = pipVideo || pickPipVideo() || captionVideo();
+    if (video) {
+      applyNexoPlayerIsolation(video);
+      if (shouldPlay && video.paused) {
+        try { video.play().catch(() => {}); } catch (_) {}
+      }
+    } else if (window === window.top) {
+      const iframe = pickPlayerIframe();
+      if (iframe) applyNexoPlayerIsolation(iframe);
+    }
+    lastStateKey = "";
+    reportVideoState();
+  }
+
+  function refreshNexoPlayerIsolation() {
+    if (!nexoPlayerActive || pipActive) return;
+    if (nexoPlayerTarget && nexoPlayerTarget.isConnected) {
+      applyNexoPlayerIsolation(nexoPlayerTarget);
+      return;
+    }
+    const video = pickPipVideo() || captionVideo();
+    if (video) applyNexoPlayerIsolation(video);
+  }
+
   function pipCommand(command) {
-    const video = pipVideo || pickPipVideo();
+    const playerVideo = nexoPlayerTarget && String(nexoPlayerTarget.tagName || "").toUpperCase() === "VIDEO" && nexoPlayerTarget.isConnected
+      ? nexoPlayerTarget
+      : null;
+    const video = pipVideo || playerVideo || pickPipVideo();
     if (!video) return;
 
     if (command === "pause" || (command === "toggle" && !video.paused)) {
@@ -1589,6 +1694,7 @@
 
   function reportVideoState() {
     refreshPipIsolation();
+    refreshNexoPlayerIsolation();
 
     if (!port) return;
     // PageBridge descarta video_state fuera del marco principal; evitar escaneos DOM y IPC en iframes.
@@ -1599,10 +1705,15 @@
     if (document.visibilityState === "hidden" && !pipActive) return;
 
     const videos = collectVideos().filter(visibleEnough);
-    const anyVideo = pipActive ? (pipVideo || bestVideo(videos, false)) : bestVideo(videos, false);
+    const activePlayerVideo = nexoPlayerActive && nexoPlayerTarget && String(nexoPlayerTarget.tagName || "").toUpperCase() === "VIDEO" && nexoPlayerTarget.isConnected
+      ? nexoPlayerTarget
+      : null;
+    const anyVideo = pipActive
+      ? (pipVideo || bestVideo(videos, false))
+      : (activePlayerVideo || bestVideo(videos, false));
     const playingVideo = pipActive
       ? (pipVideo && isPlaying(pipVideo) ? pipVideo : null)
-      : bestVideo(videos, true);
+      : (activePlayerVideo && isPlaying(activePlayerVideo) ? activePlayerVideo : bestVideo(videos, true));
     const best = playingVideo || anyVideo;
 
     const rect = best ? screenRect(best) : null;
@@ -1630,11 +1741,12 @@
       drm: Boolean(best && best.mediaKeys),
       tracks: hasTracks,
       loop: Boolean(best && best.loop),
+      muted: Boolean(best && best.muted),
       buffered: best ? bufferedAhead(best) : 0
     };
 
     const key = `${state.present}|${state.playing}|${state.width}|${state.height}|` +
-      `${state.rx}|${state.ry}|${state.rw}|${state.rh}|${state.rate}|${state.drm}|${state.tracks}|${state.loop}`;
+      `${state.rx}|${state.ry}|${state.rw}|${state.rh}|${state.rate}|${state.drm}|${state.tracks}|${state.loop}|${state.muted}`;
     const now = Date.now();
 
     if (key === lastStateKey && (!state.present || now - lastReportAt < HEARTBEAT_MS)) return;
@@ -1648,11 +1760,15 @@
     } catch (_) {}
   }
 
-  /** Comandos de Nexo Media Engine: velocidad, salto configurable, play/pause y desplazamiento CC. */
+  /** Comandos de Nexo Media Engine: velocidad, salto configurable, play/pause, silencio, modo cine y CC. */
   let heldRate = 0;
 
   function mediaCommand(message) {
     const action = String(message && message.action || "");
+    if (action === "set_nexo_player") {
+      setNexoPlayerMode(message.active === true, message.play === true);
+      return;
+    }
     if (action === "set_caption_offset") {
       const ms = Math.max(-5000, Math.min(5000, Number(message.offsetMs) || 0));
       captions.offsetSec = ms / 1000;
@@ -1667,11 +1783,22 @@
       return;
     }
 
-    const video = pipVideo || pickPipVideo() || captionVideo();
+    const playerVideo = nexoPlayerTarget && String(nexoPlayerTarget.tagName || "").toUpperCase() === "VIDEO" && nexoPlayerTarget.isConnected
+      ? nexoPlayerTarget
+      : null;
+    const video = pipVideo || playerVideo || pickPipVideo() || captionVideo();
     if (!video) return;
 
     if (action === "play" || action === "pause" || action === "toggle") {
       pipCommand(action);
+      return;
+    }
+    if (action === "set_mute" || action === "toggle_mute") {
+      try {
+        video.muted = action === "toggle_mute" ? !video.muted : message.muted === true;
+      } catch (_) {}
+      lastStateKey = "";
+      scheduleVideoReport();
       return;
     }
     if (action === "set_speed") {

@@ -781,3 +781,47 @@ test('Japanese YouTube DOM caption segments join without artificial spaces', asy
   const texts = h.reports.filter(m => m.type === 'captions_text').map(m => m.text);
   assert.equal(texts[0], '今日はいい天気です');
 });
+
+test('Reproductor Nexo isolates HTML5 video, hides native page controls, and restores cleanly on exit', () => {
+  const h = harness(), v = h.video();
+  v.tagName = 'VIDEO';
+  v.controls = true;
+  h.message({ type: 'media_command', action: 'set_nexo_player', active: true });
+  assert.equal(h.html.classList.contains('nexo-player-root'), true);
+  assert.equal(v.classList.contains('nexo-player-video'), true);
+  assert.equal(h.wrapper.classList.contains('nexo-player-ancestor'), true);
+  assert.equal(v.controls, false, 'site native controls hidden while Nexo Player is active');
+  h.message({ type: 'media_command', action: 'set_nexo_player', active: false });
+  assert.equal(h.html.classList.contains('nexo-player-root'), false);
+  assert.equal(v.classList.contains('nexo-player-video'), false);
+  assert.equal(h.wrapper.classList.contains('nexo-player-ancestor'), false);
+  assert.equal(v.controls, true, 'original video.controls restored on exit');
+});
+
+test('Reproductor Nexo clears cleanly when transitioning into PiP mode', () => {
+  const h = harness(), v = h.video();
+  v.tagName = 'VIDEO';
+  v.controls = true;
+  h.message({ type: 'media_command', action: 'set_nexo_player', active: true });
+  assert.equal(h.html.classList.contains('nexo-player-root'), true);
+  h.enter(true);
+  assert.equal(h.html.classList.contains('nexo-player-root'), false, 'Nexo Player isolation released on PiP entry');
+  assert.equal(h.html.classList.contains('nexo-pip-root'), true);
+  assert.equal(v.controls, true);
+});
+
+test('media_command set_mute and toggle_mute update video.muted and report muted in video_state', () => {
+  const h = harness(), v = h.video();
+  v.tagName = 'VIDEO';
+  v.muted = false;
+  h.message({ type: 'media_command', action: 'set_mute', muted: true });
+  h.tick(300);
+  assert.equal(v.muted, true);
+  const mutedReport = h.reports.filter(m => m.type === 'video_state').pop();
+  assert.equal(mutedReport.muted, true);
+  h.message({ type: 'media_command', action: 'toggle_mute' });
+  h.tick(300);
+  assert.equal(v.muted, false);
+  const unmutedReport = h.reports.filter(m => m.type === 'video_state').pop();
+  assert.equal(unmutedReport.muted, false);
+});

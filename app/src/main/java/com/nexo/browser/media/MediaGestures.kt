@@ -89,6 +89,19 @@ object MediaGestures {
     fun volume(start: Int, fraction: Float, max: Int): Int =
         (start + fraction * max).let { if (it.isFinite()) Math.round(it) else start }.coerceIn(0, max.coerceAtLeast(0))
 
+    /** Fracción 0..1 dentro de una barra de progreso horizontal a partir de una coordenada X. */
+    fun seekBarProgress(x: Float, padStart: Float, padEnd: Float, width: Int): Float {
+        val usable = (width - padStart - padEnd)
+        if (!x.isFinite() || usable <= 1f) return 0f
+        return ((x - padStart) / usable).coerceIn(0f, 1f)
+    }
+
+    /** Segundos de destino para una fracción 0..1 de la barra de progreso. */
+    fun timeAtProgress(progress: Float, durationSec: Double): Double {
+        if (!progress.isFinite() || !durationSec.isFinite() || durationSec <= 0.0) return 0.0
+        return (progress.coerceIn(0f, 1f).toDouble() * durationSec).coerceIn(0.0, durationSec)
+    }
+
     enum class Fit(val css: String, val label: String) {
         CONTAIN("contain", "Ajustar"),
         COVER("cover", "Rellenar"),

@@ -179,7 +179,8 @@ object PageBridge {
                 drmProtected = json.optBoolean("drm", false),
                 hasTextTracks = json.optBoolean("tracks", false),
                 loop = json.optBoolean("loop", false),
-                bufferedAheadSec = json.optDouble("buffered", 0.0)
+                bufferedAheadSec = json.optDouble("buffered", 0.0),
+                muted = json.optBoolean("muted", false)
             )
         }
     }

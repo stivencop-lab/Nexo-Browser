@@ -436,6 +436,9 @@ object BrowserMediaController {
         )
     }
 
+    /** Últimos detalles multimedia reportados para la pestaña (incluidos iframes). */
+    fun mediaDetails(tabId: String?): MediaDetails? = tabId?.let { details[it] }
+
     /** Detalles de la página (null al dejar de sonar). Solo avisa si cambia algo visible. */
     fun updateDetails(tabId: String, value: MediaDetails?) {
         val previous = details[tabId]

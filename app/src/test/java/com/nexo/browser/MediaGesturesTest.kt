@@ -66,4 +66,19 @@ class MediaGesturesTest {
         assertEquals(MediaGestures.Fit.COVER, MediaGestures.Fit.CONTAIN.next())
         assertEquals(MediaGestures.Fit.CONTAIN, MediaGestures.Fit.FILL.next())
     }
+
+    @Test
+    fun seekBarProgressAndTimeMapping() {
+        assertEquals(0f, MediaGestures.seekBarProgress(10f, 20f, 20f, 240), 0.0001f)
+        assertEquals(0.5f, MediaGestures.seekBarProgress(120f, 20f, 20f, 240), 0.0001f)
+        assertEquals(1f, MediaGestures.seekBarProgress(250f, 20f, 20f, 240), 0.0001f)
+        assertEquals(0f, MediaGestures.seekBarProgress(Float.NaN, 20f, 20f, 240), 0.0001f)
+        assertEquals(0f, MediaGestures.seekBarProgress(50f, 20f, 20f, 30), 0.0001f)
+
+        assertEquals(90.0, MediaGestures.timeAtProgress(0.5f, 180.0), 0.001)
+        assertEquals(0.0, MediaGestures.timeAtProgress(-0.2f, 180.0), 0.001)
+        assertEquals(180.0, MediaGestures.timeAtProgress(1.5f, 180.0), 0.001)
+        assertEquals(0.0, MediaGestures.timeAtProgress(0.5f, 0.0), 0.001)
+        assertEquals(0.0, MediaGestures.timeAtProgress(Float.NaN, 180.0), 0.001)
+    }
 }
