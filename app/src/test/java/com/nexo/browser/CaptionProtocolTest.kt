@@ -11,7 +11,9 @@ class CaptionProtocolTest {
         val url = CaptionProtocol.listenUrl("multi")
         assertTrue(url.startsWith("wss://api.deepgram.com/v1/listen?model=nova-3&language=multi"))
         assertTrue(url.contains("interim_results=true"))
-        assertTrue(CaptionProtocol.listenUrl("es").contains("model=nova-2&language=es"))
+        // nova-3 cubre ya todos los idiomas de nova-2; nova-2 queda como respaldo ante un HTTP 400.
+        assertTrue(CaptionProtocol.listenUrl("es").contains("model=nova-3&language=es"))
+        assertTrue(CaptionProtocol.listenUrl("pt").contains("model=nova-3&language=pt"))
         assertTrue(CaptionProtocol.listenUrl("es&x=1").contains("language=multi"))
     }
 
@@ -104,12 +106,13 @@ class CaptionProtocolTest {
         assertEquals(listOf("Good morning."), text.context())
     }
 
-    @Test fun speculativeInterimAndProvisionalTranslations() {
+    @Test fun speculativeDraftAndProvisionalTranslationsNeverMixLanguages() {
         val text = CaptionText()
         text.onTranscript(CaptionProtocol.Transcript("I think that we should", isFinal = false, speechFinal = false))
-        text.setInterimTranslation("I think that we should", "Creo que deberíamos")
+        text.setDraftTranslation("I think that we should", "Creo que deberíamos")
         text.onTranscript(CaptionProtocol.Transcript("I think that we should go now", isFinal = false, speechFinal = false))
-        assertEquals("Creo que deberíamos go now", text.view("translated", translating = true).pending)
+        // Solo la parte traducida: nunca «Creo que deberíamos go now».
+        assertEquals("Creo que deberíamos", text.view("translated", translating = true).pending)
         val segment = text.onTranscript(CaptionProtocol.Transcript("I think that we should go now.", isFinal = true, speechFinal = true))!!
         text.setTranslation(segment.id, "Creo que deberíamos irnos ya.", provisional = true)
         assertEquals("Creo que deberíamos irnos ya.", text.view("translated", translating = true).primary)
@@ -119,6 +122,73 @@ class CaptionProtocolTest {
             "Creo que deberíamos irnos ahora.", text.view("translated", translating = true).primary)
         assertEquals(1, text.resetTranslations().size)
         assertEquals("I think that we should go now.", text.view("translated", translating = true).pending)
+    }
+
+    @Test fun fragmentsAreTranslatedAsOneSentence() {
+        val text = CaptionText()
+        // Deepgram confirma la frase en dos trozos: se traduce entera, no por partes.
+        val first = text.onSpeechTranscript(CaptionProtocol.Transcript("and then we went", true, false)).single()
+        assertTrue(text.takeUnits(0L).isEmpty())
+        text.onSpeechTranscript(CaptionProtocol.Transcript("to the store to buy bread.", true, false))
+        val unit = text.takeUnits(10L).single()
+        assertEquals(first.id, unit.id)
+        assertEquals("and then we went to the store to buy bread.", unit.text)
+        text.setTranslation(unit.id, "y luego fuimos a la tienda a comprar pan.")
+        assertEquals("y luego fuimos a la tienda a comprar pan.", text.view("translated", translating = true).primary)
+        assertEquals("and then we went to the store to buy bread.", text.view("both", translating = true).secondary)
+        assertEquals(listOf("and then we went to the store to buy bread."), text.context())
+    }
+
+    @Test fun aSpeakerChangeOrAPauseClosesTheSentence() {
+        val text = CaptionText()
+        text.onSpeechTranscript(CaptionProtocol.Transcript("Hola qué tal", true, false, listOf(
+            CaptionProtocol.Word("Hola", 0.0, 0.3, 0), CaptionProtocol.Word("qué", 0.35, 0.5, 0), CaptionProtocol.Word("tal", 0.5, 0.7, 0),
+        ), 0.7))
+        text.onSpeechTranscript(CaptionProtocol.Transcript("muy bien", true, false, listOf(
+            CaptionProtocol.Word("muy", 0.8, 1.0, 1), CaptionProtocol.Word("bien", 1.0, 1.2, 1),
+        ), 1.2))
+        assertEquals(listOf("Hola qué tal"), text.takeUnits(0L).map { it.text })
+
+        // Pausa breve del habla: con pocas palabras la frase sigue abierta…
+        val short = CaptionText()
+        short.onSpeechTranscript(CaptionProtocol.Transcript("Bueno", true, true))
+        assertTrue(short.takeUnits(0L).isEmpty())
+        // …y se cierra con un segundo de silencio (UtteranceEnd)…
+        val ended = CaptionText()
+        ended.onSpeechTranscript(CaptionProtocol.Transcript("Bueno", true, true, listOf(CaptionProtocol.Word("Bueno", 0.0, 0.4, null)), 0.4))
+        ended.onUtteranceEnd(0.4)
+        assertEquals(listOf("Bueno"), ended.takeUnits(0L).map { it.text })
+        // …o con una pausa si la frase ya tiene sentido propio.
+        val long = CaptionText()
+        long.onSpeechTranscript(CaptionProtocol.Transcript("creo que ya es tarde", true, true))
+        assertEquals(listOf("creo que ya es tarde"), long.takeUnits(0L).map { it.text })
+    }
+
+    @Test fun anOpenSentenceIsTranslatedAfterAWordOrTimeLimit() {
+        val text = CaptionText()
+        text.onSpeechTranscript(CaptionProtocol.Transcript("sin puntuación todavía", true, false))
+        assertTrue(text.takeUnits(1_000L).isEmpty())
+        assertEquals(1_000L + CaptionText.MAX_UNIT_WAIT_MS, text.openUnitDueAt())
+        assertEquals(listOf("sin puntuación todavía"), text.takeUnits(1_000L + CaptionText.MAX_UNIT_WAIT_MS).map { it.text })
+        assertEquals(null, text.openUnitDueAt())
+
+        val words = CaptionText()
+        val many = (1..CaptionText.MAX_UNIT_WORDS).joinToString(" ") { "palabra$it" }
+        words.onSpeechTranscript(CaptionProtocol.Transcript(many, true, false))
+        assertEquals(1, words.takeUnits(0L).size)
+    }
+
+    @Test fun theDraftCoversTheWholeOpenSentence() {
+        val text = CaptionText()
+        text.onSpeechTranscript(CaptionProtocol.Transcript("and then we went", true, false))
+        text.onSpeechTranscript(CaptionProtocol.Transcript("to the", false, false))
+        assertEquals("and then we went to the", text.draftText)
+        text.setDraftTranslation("and then we went to the", "y luego fuimos a la")
+        val hidden = text.view("translated", translating = true, hideOriginal = true)
+        assertEquals(CaptionDisplay("", "y luego fuimos a la"), hidden)
+        // Un borrador que ya no corresponde a la frase en curso no se muestra.
+        text.setDraftTranslation("something else", "otra cosa")
+        assertEquals("y luego fuimos a la", text.view("translated", translating = true).pending)
     }
 
     @Test fun languageCodesPerService() {

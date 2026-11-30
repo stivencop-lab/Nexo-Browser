@@ -98,6 +98,8 @@ object LiveCaptions {
         // Traducción.
         lateinit var batcher: TranslationBatcher
         var batchWake: Runnable? = null
+        // Cierra por tiempo la frase en curso para traducirla aunque no termine.
+        var unitWake: Runnable? = null
         val pendingCueIds = ArrayDeque<Int>()
         // Traducción anticipada del texto provisional.
         var lastSpeculation = 0L
@@ -327,6 +329,8 @@ object LiveCaptions {
 
     private fun resetSource(stream: Stream) {
         main.removeCallbacksAndMessages(stream)
+        stream.unitWake?.let { main.removeCallbacks(it) }
+        stream.unitWake = null
         invalidateTranslations(stream)
         stream.trackMode = false
         stream.domMode = false
@@ -342,6 +346,8 @@ object LiveCaptions {
         val stream = active.remove(session) ?: return
         PlaybackAudioCapture.cancel(session)
         main.removeCallbacksAndMessages(stream)
+        stream.unitWake?.let { main.removeCallbacks(it) }
+        stream.unitWake = null
         synchronized(stream) { stream.stopped = true; stream.calls.forEach { it.cancel() }; stream.calls.clear() }
         close(stream)
         stream.translationGeneration++
@@ -423,7 +429,7 @@ object LiveCaptions {
             stream.bulkQueued.clear()
             queueAhead(app, stream)
         } else {
-            stream.text.resetTranslations().forEach { enqueueLive(app, stream, it) }
+            stream.text.resetTranslations().forEach { enqueueUnit(app, stream, it) }
         }
         notifyChanged(stream.session)
     }
@@ -813,7 +819,7 @@ object LiveCaptions {
     private fun applyTranscripts(context: Context, stream: Stream, updates: List<CaptionProtocol.Transcript>) {
         for (transcript in updates) {
             val segment = stream.text.onTranscript(transcript)
-            if (segment != null) enqueueLive(context, stream, segment)
+            if (segment != null) enqueueUnits(context, stream)
             else if (!transcript.isFinal) speculate(context, stream)
         }
     }
@@ -898,7 +904,10 @@ object LiveCaptions {
                 main.post {
                     if (active[stream.session] !== stream || stream.generation != generation) return@post
                     when (message) {
-                        is CaptionProtocol.StreamMessage.UtteranceEnd -> stream.text.onUtteranceEnd(message.lastWordEnd)
+                        is CaptionProtocol.StreamMessage.UtteranceEnd -> {
+                            stream.text.onUtteranceEnd(message.lastWordEnd)
+                            enqueueUnits(context, stream)
+                        }
                         is CaptionProtocol.StreamMessage.Error ->
                             onPageError(context, stream.session, "deepgram", "Deepgram: ${message.description}")
                         is CaptionProtocol.StreamMessage.Result -> onSpeechResult(context, stream, message.transcript)
@@ -973,7 +982,9 @@ object LiveCaptions {
     }
 
     private fun onSpeechResult(context: Context, stream: Stream, transcript: CaptionProtocol.Transcript) {
-        val segments = stream.text.onSpeechTranscript(transcript)
+        stream.text.onSpeechTranscript(transcript)
+        // Una pausa sin texto también puede cerrar la frase en curso.
+        enqueueUnits(context, stream)
         if (transcript.text.isBlank()) return
         if (!stream.measuredFirstResult && stream.firstAudioAt >= 0L) {
             lastFirstTranscriptMs = SystemClock.elapsedRealtime() - stream.firstAudioAt
@@ -982,8 +993,7 @@ object LiveCaptions {
         stream.lastResultAt = System.currentTimeMillis()
         stream.message = null
         stream.reconnectBudget.onTranscript(transcript.text)
-        segments.forEach { enqueueLive(context, stream, it) }
-        if (stream.text.interimText.isNotBlank()) speculate(context, stream)
+        if (stream.text.draftText.isNotBlank()) speculate(context, stream)
         scheduleClear(stream, clearDelay(context))
         notifyChanged(stream.session)
     }
@@ -1108,21 +1118,43 @@ object LiveCaptions {
     private fun translating(context: Context): Boolean =
         BrowserPrefs.captionTranslateTo(context).isNotBlank() && BrowserPrefs.captionMode(context) != "original"
 
-    private fun enqueueLive(context: Context, stream: Stream, segment: CaptionText.Segment) {
+    /**
+     * Frases terminadas de la transcripción en vivo (o del reproductor) a la cola de traducción.
+     * Se traduce la frase completa, no cada fragmento que confirma Deepgram: traducidos por
+     * separado, los fragmentos daban frases sin sentido.
+     */
+    private fun enqueueUnits(context: Context, stream: Stream) {
+        val now = SystemClock.uptimeMillis()
+        stream.text.takeUnits(now).forEach { enqueueUnit(context, stream, it) }
+        stream.unitWake?.let { main.removeCallbacks(it) }
+        stream.unitWake = null
+        val due = stream.text.openUnitDueAt() ?: return
+        val wake = Runnable {
+            stream.unitWake = null
+            if (active[stream.session] === stream) {
+                enqueueUnits(context, stream)
+                notifyChanged(stream.session)
+            }
+        }
+        stream.unitWake = wake
+        main.postDelayed(wake, (due - now).coerceAtLeast(1L))
+    }
+
+    private fun enqueueUnit(context: Context, stream: Stream, unit: CaptionText.Unit) {
         if (!translating(context)) return
         val target = BrowserPrefs.captionTranslateTo(context)
         val provider = effectiveProvider(context)
-        cache[cacheKey(provider, target, segment.original)]?.let {
-            stream.text.setTranslation(segment.id, it)
+        cache[cacheKey(provider, target, unit.text)]?.let {
+            stream.text.setTranslation(unit.id, it)
             return
         }
-        // Con IA: lo que Google ya tradujo por anticipado se muestra mientras responde el modelo.
+        // Con IA: lo que Google ya tradujo de esta frase se muestra mientras responde el modelo.
         if (provider == BrowserPrefs.TRANSLATE_AI) {
-            cache[cacheKey(BrowserPrefs.TRANSLATE_GOOGLE, target, segment.original)]?.let {
-                stream.text.setTranslation(segment.id, it, provisional = true)
+            cache[cacheKey(BrowserPrefs.TRANSLATE_GOOGLE, target, unit.text)]?.let {
+                stream.text.setTranslation(unit.id, it, provisional = true)
             }
         }
-        stream.batcher.add(TranslationBatcher.Item(segment.id, segment.original), SystemClock.uptimeMillis())
+        stream.batcher.add(TranslationBatcher.Item(unit.id, unit.text), SystemClock.uptimeMillis())
         pump(context, stream)
     }
 
@@ -1133,7 +1165,9 @@ object LiveCaptions {
      */
     private fun speculate(context: Context, stream: Stream) {
         if (!translating(context) || stream.speculating) return
-        val interim = stream.text.interimText
+        // Toda la frase en curso (fragmentos aún sin traducir + texto provisional), no solo
+        // el último trozo: así la traducción anticipada tiene sentido completo.
+        val interim = stream.text.draftText
         val now = SystemClock.uptimeMillis()
         // El texto del reproductor ya es definitivo: vale la pena traducirlo antes y aunque sea corto.
         // Menos espera: con frases a medias ya se adelanta la traducción (se corrige al llegar la final).
@@ -1145,7 +1179,7 @@ object LiveCaptions {
         if (interim.length < minLength || now - stream.lastSpeculation < interval || now < stream.speculateBackoffUntil) return
         val target = BrowserPrefs.captionTranslateTo(context)
         cache[cacheKey(BrowserPrefs.TRANSLATE_GOOGLE, target, interim)]?.let {
-            stream.text.setInterimTranslation(interim, it)
+            stream.text.setDraftTranslation(interim, it)
             return
         }
         stream.speculating = true
@@ -1159,10 +1193,10 @@ object LiveCaptions {
                 // Google limitó o falló: unos segundos sin anticipar (la traducción final sigue).
                 if (translated.isNullOrBlank()) { stream.speculateBackoffUntil = SystemClock.uptimeMillis() + 3000L; return@post }
                 cache[cacheKey(BrowserPrefs.TRANSLATE_GOOGLE, target, interim)] = translated
-                stream.text.setInterimTranslation(interim, translated)
+                stream.text.setDraftTranslation(interim, translated)
                 notifyChanged(stream.session)
                 // La frase siguió creciendo mientras se traducía: adelantar también lo nuevo.
-                if (stream.text.interimText != interim) {
+                if (stream.text.draftText != interim) {
                     main.postDelayed({ if (active[stream.session] === stream) speculate(context, stream) }, interval)
                 }
             }
@@ -1258,6 +1292,8 @@ object LiveCaptions {
                     }
                 }
                 notifyChanged(stream.session)
+                // La frase en curso cambió al llegar esta traducción: renovar su traducción anticipada.
+                if (!stream.trackMode && stream.text.draftText.isNotBlank()) speculate(context, stream)
                 when {
                     !stream.trackMode -> pump(context, stream)
                     retry -> main.postDelayed({ if (active[stream.session] === stream) queueAhead(context, stream) }, 2500L)

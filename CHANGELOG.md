@@ -2,6 +2,14 @@
 
 Cambios visibles de cada versión de Nexo Browser. Los APK firmados y sus sumas SHA-256 están en [Releases](https://github.com/stivencop-lab/Nexo-Browser/releases).
 
+## Sin publicar
+
+### Subtítulos en vivo
+
+- **Traducción por frases completas.** Los fragmentos que confirma Deepgram se agrupan en frases antes de traducirlas. Antes cada trozo se traducía por separado y la traducción podía no tener sentido.
+- **Sin mezclar idiomas.** La traducción provisional cubre toda la frase en curso. Ya no aparecen líneas como «Mañana vamos a travel to Madrid».
+- **Mejor transcripción.** Se usa el modelo nova-3 de Deepgram en todos los idiomas (antes solo en inglés y en detección automática), con nova-2 como respaldo. El corte de frase pasa de 250 a 300 ms de silencio.
+
 ## [0.40.3] · 2026-11-29
 
 `versionCode 83` · Chromium 158 · Cefrium 0.22.0

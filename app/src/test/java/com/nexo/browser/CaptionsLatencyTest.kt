@@ -68,28 +68,30 @@ class CaptionsLatencyTest {
         for ((id, _) in CaptionProtocol.AI_PROVIDERS.filter { it.first != "custom" }) {
             assertTrue(id, CaptionProtocol.AI_ENDPOINTS[id].orEmpty().startsWith("https://"))
         }
-        assertTrue(CaptionProtocol.listenUrl("es").contains("endpointing=250"))
+        assertTrue(CaptionProtocol.listenUrl("es").contains("endpointing=300"))
     }
 
-    @Test fun theAdvanceTranslationCarriesIntoTheFinalSentenceWithoutShowingEnglish() {
+    @Test fun theAdvanceTranslationStaysVisibleUntilTheSentenceIsTranslatedWithoutShowingEnglish() {
         val text = CaptionText()
         text.onTranscript(CaptionProtocol.Transcript("I think that we should go", false, false))
-        text.setInterimTranslation("I think that we should go", "Creo que deberíamos irnos")
-        // Frase final igual (con puntuación): traducida al instante, antes de responder el traductor.
+        text.setDraftTranslation("I think that we should go", "Creo que deberíamos irnos")
+        // La frase final llega antes que su traducción: se sigue viendo la traducción anticipada.
         val segment = text.onTranscript(CaptionProtocol.Transcript("I think that we should go.", true, true))!!
-        assertEquals("Creo que deberíamos irnos", text.view("translated", translating = true, hideOriginal = true).primary)
-        assertTrue(segment.provisional)
+        assertEquals(CaptionDisplay("", "Creo que deberíamos irnos"),
+            text.view("translated", translating = true, hideOriginal = true))
         text.setTranslation(segment.id, "Creo que deberíamos irnos.")
         assertFalse(segment.provisional)
+        assertEquals("Creo que deberíamos irnos.", text.view("translated", translating = true, hideOriginal = true).primary)
 
-        // Frase final más larga: lo no cubierto no se enseña en inglés con "Solo traducido".
+        // Frase final más larga que lo traducido: lo no cubierto no se enseña en inglés.
         text.onTranscript(CaptionProtocol.Transcript("Tomorrow we will", false, false))
-        text.setInterimTranslation("Tomorrow we will", "Mañana vamos a")
+        text.setDraftTranslation("Tomorrow we will", "Mañana vamos a")
         text.onTranscript(CaptionProtocol.Transcript("Tomorrow we will travel to Madrid", true, true))
-        val hidden = text.view("translated", translating = true, hideOriginal = true).primary
-        assertTrue(hidden.endsWith("Mañana vamos a"))
-        assertFalse(hidden.contains("Madrid"))
-        assertTrue(text.view("translated", translating = true, hideOriginal = false).primary.endsWith("Mañana vamos a travel to Madrid"))
+        for (hide in listOf(true, false)) {
+            val view = text.view("translated", translating = true, hideOriginal = hide)
+            assertEquals("Mañana vamos a", view.pending)
+            assertFalse(view.primary.contains("Madrid") || view.pending.contains("Madrid"))
+        }
     }
 
     @Test fun hideOriginalNeverShowsUntranslatedTextWhileWaiting() {
