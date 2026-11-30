@@ -185,16 +185,20 @@ object NexoMediaEngine {
     fun sendPlayPause(session: EngineSession?, command: String = "toggle"): Boolean =
         PageBridge.sendMediaCommand(session, JSONObject().put("action", command))
 
-    fun sendSeekRelative(session: EngineSession?, deltaSeconds: Int): Boolean =
-        PageBridge.sendMediaCommand(session, JSONObject().put("action", "seek_relative").put("delta", deltaSeconds))
+    fun sendSeekRelative(session: EngineSession?, deltaSeconds: Int): Boolean {
+        if (deltaSeconds != 0) LiveCaptions.onVideoSeeked(session)
+        return PageBridge.sendMediaCommand(session, JSONObject().put("action", "seek_relative").put("delta", deltaSeconds))
+    }
 
     fun sendSpeed(session: EngineSession?, speed: Float): Boolean {
         val clamped = MediaSitePrefs.clampSpeed(speed)
         return PageBridge.sendMediaCommand(session, JSONObject().put("action", "set_speed").put("speed", clamped.toDouble()))
     }
 
-    fun sendSeekTo(session: EngineSession?, seconds: Double): Boolean =
-        PageBridge.sendMediaCommand(session, JSONObject().put("action", "seek_to").put("time", seconds.coerceAtLeast(0.0)))
+    fun sendSeekTo(session: EngineSession?, seconds: Double): Boolean {
+        LiveCaptions.onVideoSeeked(session)
+        return PageBridge.sendMediaCommand(session, JSONObject().put("action", "seek_to").put("time", seconds.coerceAtLeast(0.0)))
+    }
 
     /** Velocidad temporal mientras se mantiene pulsado (se deshace al soltar). */
     fun sendHoldSpeed(session: EngineSession?, active: Boolean, speed: Float = MediaGestures.HOLD_SPEED): Boolean =

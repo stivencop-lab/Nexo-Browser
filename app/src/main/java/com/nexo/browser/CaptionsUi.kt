@@ -362,7 +362,24 @@ object CaptionsUi {
                 }
             }))
             if (BrowserPrefs.captionLanguage(activity) == "multi") {
-                sourceRow.addView(NexoUi.note(activity, "Automático cubre 10 idiomas principales. Si el video tiene música o es en japonés/coreano, elegir el idioma exacto mejora la precisión."))
+                val detected = LiveCaptions.detectedLanguage(session)
+                val detectedLabel = detected?.let { code -> LANGUAGES.firstOrNull { it.first == code }?.second }
+                if (detected != null && detectedLabel != null) {
+                    sourceRow.addView(
+                        NexoUi.chipRow(activity, listOf(
+                            NexoUi.chip(activity, "Fijar en $detectedLabel (más preciso)", true) {
+                                BrowserPrefs.setCaptionLanguage(activity, detected)
+                                LiveCaptions.relisten(activity, session)
+                                renderSource(); onChange()
+                            }
+                        )),
+                        LinearLayout.LayoutParams(
+                            android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                            android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+                        ).apply { topMargin = dp(activity, 8f) }
+                    )
+                }
+                sourceRow.addView(NexoUi.note(activity, "Automático cubre 10 idiomas principales. Si el video tiene música o es en japonés/coreano, fijar el idioma exacto evita palabras fantasma y mejora la traducción."))
             }
         }
         // Tarjeta de estado en vivo + medidor de señal de audio (Nexo UI 5.0)

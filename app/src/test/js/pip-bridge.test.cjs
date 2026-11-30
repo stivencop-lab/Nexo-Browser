@@ -825,3 +825,12 @@ test('media_command set_mute and toggle_mute update video.muted and report muted
   const unmutedReport = h.reports.filter(m => m.type === 'video_state').pop();
   assert.equal(unmutedReport.muted, false);
 });
+
+test('video seeked event notifies captions_seek to flush stale live subtitles immediately', async () => {
+  const audio = audioMocks();
+  const h = harness(audio.extra), v = h.video();
+  h.window.AudioContext = audio.extra.AudioContext;
+  h.captions(true); await flush(); await flush();
+  h.fire('seeked', v);
+  assert.equal(h.reports.some(m => m.type === 'captions_seek'), true);
+});

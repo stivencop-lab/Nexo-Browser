@@ -1670,6 +1670,21 @@
     if (!videoMuted(captions.video) && !captions.recorder && !textSource()) startRecording();
   }, true);
 
+  // Al adelantar o retroceder el video, limpiar subtítulos viejos y resincronizar al instante.
+  document.addEventListener("seeked", event => {
+    if (!captions.active || !captions.granted || event.target !== captions.video) return;
+    if (captions.track) {
+      sendActiveCues();
+      return;
+    }
+    if (captions.file) {
+      captions.file.last = null;
+      syncFileCaptions();
+      return;
+    }
+    sendToNexo({ type: "captions_seek" });
+  }, true);
+
   // Otro video en el mismo reproductor (siguiente de YouTube, lista, etc.).
   document.addEventListener("loadedmetadata", event => {
     const video = event.target;

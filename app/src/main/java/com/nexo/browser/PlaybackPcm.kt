@@ -118,6 +118,35 @@ object PlaybackPcm {
     }
 
     /**
+     * Filtro paso alto vocal (~185 Hz a 16 kHz) de primer orden, sin asignaciones:
+     * atenúa bombos, subgraves y zumbidos musicales que disparan palabras fantasma
+     * en Deepgram sin distorsionar las frecuencias de la voz humana (300–3400 Hz).
+     */
+    class SpeechFilter(private val alpha: Float = 0.93f) {
+        private var prevIn = 0f
+        private var prevOut = 0f
+
+        fun apply(bytes: ByteArray, size: Int = bytes.size) {
+            var i = 0
+            while (i + 1 < size) {
+                val x = ((bytes[i].toInt() and 255) or (bytes[i + 1].toInt() shl 8)).toShort().toFloat()
+                val y = alpha * (prevOut + x - prevIn)
+                prevIn = x
+                prevOut = y
+                val clamped = y.toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+                bytes[i] = (clamped and 255).toByte()
+                bytes[i + 1] = ((clamped shr 8) and 255).toByte()
+                i += 2
+            }
+        }
+
+        fun reset() {
+            prevIn = 0f
+            prevOut = 0f
+        }
+    }
+
+    /**
      * Ganancia automática suave para voz baja (un video con poco volumen se
      * reconoce peor). Solo amplifica (1×–8×), baja rápido ante picos para no
      * saturar y sube despacio; el ruido de fondo casi mudo no se amplifica.

@@ -209,89 +209,242 @@ object CaptionProtocol {
         return null
     }
 
-    private val MUSIC_BRACKET_ONLY = Regex("""^[\s♪♫♬🎵🎶*\-–—•.,:;!?…()\[\]【】「」『』]*(?:music|música|musica|instrumental|applause|aplausos|laughter|risas|singing|cantando|音楽|拍手|笑い|効果音|bgm)?[\s♪♫♬🎵🎶*\-–—•.,:;!?…()\[\]【】「」『』]*$""", RegexOption.IGNORE_CASE)
+    /**
+     * Si el usuario dejó el idioma en «Automático» (`multi`), pero el título de la pestaña es
+     * mayoritariamente japonés o coreano, elige el modelo monolingüe desde el primer segundo:
+     * evita cambios falsos a inglés/español sobre música y da mucha mejor precisión en japonés/coreano.
+     */
+    fun preferredAutoLanguage(pageTitle: String?): String {
+        val title = pageTitle?.trim().orEmpty()
+        if (title.isEmpty()) return "multi"
+        var letters = 0
+        var kana = 0
+        var hangul = 0
+        var cjk = 0
+        for (ch in title) {
+            val c = ch.code
+            when {
+                c in 0x3040..0x30FF || c in 0xFF65..0xFF9F -> { kana++; letters++ }
+                c in 0xAC00..0xD7AF || c in 0x1100..0x11FF -> { hangul++; letters++ }
+                c in 0x3400..0x4DBF || c in 0x4E00..0x9FFF -> { cjk++; letters++ }
+                ch.isLetter() -> letters++
+            }
+        }
+        if (letters < 2) return "multi"
+        if (kana >= 2 && (kana + cjk) * 2 >= letters) return "ja"
+        if (hangul >= 2 && (hangul + cjk) * 2 >= letters) return "ko"
+        return "multi"
+    }
+
+    /** Normaliza puntuación final para reutilizar al instante la traducción anticipada en caché. */
+    fun normalizeCacheText(text: String): String =
+        text.trim().trimEnd('.', '!', '?', '。', '！', '？', '…', '、', ',').trim()
+
+    private val INLINE_SOUND_TAG = Regex(
+        """[\[(【「]?\s*(?:music|música|musica|instrumental|applause|aplausos|laughter|risas|cheering|singing|cantando|bgm|音楽|拍手|笑い|笑|効果音|歓声)\s*[\])】」]""",
+        RegexOption.IGNORE_CASE
+    )
+    private val MUSIC_NOTE_CHARS = Regex("""[♪♫♬🎵🎶]+""")
+    private val MUSIC_BRACKET_ONLY = Regex("""^[\s♪♫♬🎵🎶*\-–—•.,:;!?…()\[\]【】「」『』]*(?:music|música|musica|instrumental|applause|aplausos|laughter|risas|cheering|singing|cantando|音楽|拍手|笑い|笑|効果音|歓声|bgm)?[\s♪♫♬🎵🎶*\-–—•.,:;!?…()\[\]【】「」『』]*$""", RegexOption.IGNORE_CASE)
     private val REPEATED_SINGLE_CHAR = Regex("""(.)\1{3,}""")
     private val FILLER_TOKENS = setOf(
-        "uh", "um", "ah", "oh", "eh", "mm", "hmm", "hm", "mhm", "huh", "ha", "la", "na", "da", "ooh", "aah", "whoa",
-        "ん", "あ", "え", "お", "う", "は", "い", "ー", "っ", "ぁ", "ぇ", "ぉ", "うん", "ええ", "ああ", "おお"
+        "uh", "um", "ah", "oh", "eh", "mm", "hmm", "hm", "mhm", "huh", "ha", "la", "na", "da", "ooh", "aah", "whoa", "woah", "yeah", "yah",
+        "ん", "あ", "え", "お", "う", "は", "い", "ー", "っ", "ぁ", "ぇ", "ぉ", "うん", "ええ", "ああ", "おお",
+        "うーん", "あー", "えー", "おー", "んー", "えっと", "あの", "まあ", "はい", "ねえ", "よ", "ね", "わ"
     )
     private val GHOST_PHRASES = setOf(
         "thank you for watching", "thanks for watching", "thank you very much for watching",
+        "thanks for watching guys", "thank you for listening", "see you next time", "see you in the next video",
         "subscribe", "please subscribe", "like and subscribe", "subtitles by", "captioned by",
         "amara org", "thank you", "thanks", "bye", "bye bye", "you", "yeah", "okay", "ok", "hey",
-        "gracias por ver", "gracias por ver el video", "gracias por ver este video",
+        "music playing", "background music", "mbc", "sbs", "fnn",
+        "gracias por ver", "gracias por ver el video", "gracias por ver el vídeo", "gracias por ver este video",
         "suscribete", "suscríbete", "subtitulos por", "subtítulos por", "subtitulos realizados por",
-        "subtítulos realizados por", "gracias", "hola",
+        "subtítulos realizados por", "nos vemos en el próximo video", "gracias", "hola", "si", "sí", "no",
         "ご視聴ありがとうございました", "ご視聴ありがとうございます", "ご視聴ありがとう",
         "最後までご視聴ありがとうございました", "最後までご視聴ありがとうございます",
         "チャンネル登録お願いします", "チャンネル登録よろしくお願いします", "チャンネル登録",
         "高評価お願いします", "お疲れ様でした", "おつかれさまでした", "ありがとうございました",
-        "ありがとうございます", "お願いします", "よろしくお願いします"
+        "ありがとうございます", "お願いします", "よろしくお願いします", "字幕", "おわり", "つづく",
+        "そうだね", "そうですね", "なるほど", "わかりました"
     )
     private val STRIP_PUNCT = Regex("""[^\p{L}\p{N}\s]+""")
     private val MULTI_SPACE = Regex("""\s+""")
 
     /**
-     * Filtra palabras fantasma y alucinaciones típicas durante música, intros instrumentales o ruido.
+     * Limpia artefactos típicos de transcripción en vivo antes de mostrar o traducir:
+     * - Quita notas musicales (`♪♫`) y etiquetas de efectos embebidas (`[Music]`, `(音楽)`, `(笑)`).
+     * - Elimina espacios artificiales entre caracteres japoneses/chinos/tailandeses (`今日 は いい 天気` → `今日はいい天気`)
+     *   para que el traductor analice partículas y verbos correctamente.
+     */
+    fun cleanTranscriptText(raw: String): String {
+        val stripped = raw
+            .replace(MUSIC_NOTE_CHARS, " ")
+            .replace(INLINE_SOUND_TAG, " ")
+            .replace(MULTI_SPACE, " ")
+            .trim()
+        if (stripped.isEmpty()) return ""
+        if (!containsUnspacedScript(stripped)) return stripped
+        val out = StringBuilder(stripped.length)
+        var i = 0
+        while (i < stripped.length) {
+            val ch = stripped[i]
+            if (ch == ' ' && out.isNotEmpty() && i + 1 < stripped.length) {
+                val prev = out[out.length - 1]
+                val next = stripped[i + 1]
+                val dropSpace = (isUnspacedChar(prev) && (isUnspacedChar(next) || isCjkPunct(next))) ||
+                    (isCjkPunct(prev) && isUnspacedChar(next))
+                if (dropSpace) {
+                    i++
+                    continue
+                }
+            }
+            out.append(ch)
+            i++
+        }
+        return out.toString().trim()
+    }
+
+    /**
+     * Filtra palabras fantasma y alucinaciones típicas durante música, intros instrumentales o ruido,
+     * limpia espacios artificiales en japonés/CJK y recorta bordes de bajísima confianza.
      * Devuelve `null` si el fragmento debe descartarse; nunca bloquea voz real de alta confianza.
      */
     fun filterTranscript(transcript: Transcript, recentSpeech: Boolean): Transcript? {
-        val raw = transcript.text.trim()
-        if (raw.isEmpty()) return transcript
-        if (MUSIC_BRACKET_ONLY.matches(raw)) return null
+        val rawInput = transcript.text.trim()
+        if (rawInput.isEmpty()) return transcript
+        if (MUSIC_BRACKET_ONLY.matches(rawInput)) return null
+
+        // En resultados finales con varias palabras, descartar ruido musical colado en los bordes (< 0.35).
+        val prunedWords = pruneLowConfidenceEdges(transcript.words, transcript.isFinal)
+        val raw = if (prunedWords.size != transcript.words.size && prunedWords.isNotEmpty()) {
+            cleanTranscriptText(prunedWords.fold("") { acc, w -> joinCaptionParts(acc, w.text) })
+        } else {
+            cleanTranscriptText(rawInput)
+        }
+        if (raw.isEmpty() || MUSIC_BRACKET_ONLY.matches(raw)) return null
+
         val cleaned = raw.replace(STRIP_PUNCT, " ").replace(MULTI_SPACE, " ").trim().lowercase()
         val compact = cleaned.replace(" ", "")
         if (compact.isEmpty()) return null
 
-        // Alucinación musical: un mismo carácter o sílaba repetida en bucle («ああああ», «la la la la», «の の の»).
+        val effectiveConfidence = effectiveConfidenceOf(transcript, prunedWords)
+        val hasExplicitConfidence = effectiveConfidence < 0.9999
+
+        // Alucinación musical: un mismo carácter o sílaba repetida en bucle («ああああ», «la la la la», «oh yeah oh yeah»).
         if (REPEATED_SINGLE_CHAR.containsMatchIn(compact) && compact.toSet().size <= 2) return null
         val tokens = if (containsUnspacedScript(cleaned) && ' ' !in cleaned) {
             compact.chunked(1)
         } else {
             cleaned.split(' ').filter { it.isNotEmpty() }
         }
-        val effectiveConfidence = effectiveConfidenceOf(transcript)
-        if (tokens.size >= 4) {
-            val unique = tokens.toSet().size
-            if (unique == 1 || (unique * 3 <= tokens.size && effectiveConfidence < 0.88)) return null
-        }
-        if (tokens.size == 3 && tokens.toSet().size == 1 && effectiveConfidence < 0.80) return null
+        if (isRepetitiveLoop(tokens, effectiveConfidence, recentSpeech)) return null
 
         // Confianza explícita de Deepgram (los resultados sin campo `confidence` llegan como 1.0).
-        val hasExplicitConfidence = effectiveConfidence < 0.9999
         val effWords = effectiveWordCount(raw)
         if (hasExplicitConfidence) {
-            val baseFloor = if (transcript.isFinal) 0.45 else 0.50
+            val baseFloor = when {
+                transcript.isFinal -> if (recentSpeech) 0.45 else 0.56
+                recentSpeech -> 0.52
+                else -> 0.62
+            }
             if (effectiveConfidence < baseFloor) return null
             if (effWords <= 2) {
-                val shortFloor = if (recentSpeech) 0.58 else 0.68
+                val shortFloor = when {
+                    transcript.isFinal && recentSpeech -> 0.58
+                    transcript.isFinal -> 0.75
+                    recentSpeech -> 0.60
+                    else -> 0.72
+                }
                 if (effectiveConfidence < shortFloor) return null
             }
+            if (prunedWords.size == 1 && prunedWords[0].confidence < 0.55 && !recentSpeech) return null
         }
 
         // Muletillas sueltas y frases fantasma de cierre/música cuando la confianza no es muy alta.
-        if (compact in FILLER_TOKENS && (effectiveConfidence < 0.85 || !recentSpeech)) return null
+        if (compact in FILLER_TOKENS && (effectiveConfidence < 0.88 || !recentSpeech)) return null
         if ((cleaned in GHOST_PHRASES || compact in GHOST_PHRASES) &&
-            (effectiveConfidence < 0.88 || (!recentSpeech && effectiveConfidence < 0.94))
+            (effectiveConfidence < 0.90 || (!recentSpeech && effectiveConfidence < 0.95))
         ) {
             return null
         }
 
         // Si en un resultado final con palabras hay una mayoría clara de baja confianza, descartar.
-        if (transcript.isFinal && transcript.words.size >= 2) {
-            val lowWords = transcript.words.count { it.confidence < 0.45 }
-            if (lowWords * 2 > transcript.words.size) return null
+        if (transcript.isFinal && prunedWords.size >= 2) {
+            val lowWords = prunedWords.count { it.confidence < 0.48 }
+            if (lowWords * 2 > prunedWords.size) return null
         }
-        return transcript
+        return if (raw != transcript.text || prunedWords !== transcript.words) {
+            transcript.copy(text = raw, words = prunedWords)
+        } else {
+            transcript
+        }
     }
 
-    private fun effectiveConfidenceOf(transcript: Transcript): Double {
-        val wordAvg = transcript.words.takeIf { it.isNotEmpty() }?.map { it.confidence }?.average()
+    private fun pruneLowConfidenceEdges(words: List<Word>, isFinal: Boolean): List<Word> {
+        if (!isFinal || words.size < 3) return words
+        var start = 0
+        var end = words.size
+        while (start < end && words[start].confidence < 0.35) start++
+        while (end > start && words[end - 1].confidence < 0.35) end--
+        if (start == 0 && end == words.size) return words
+        val remaining = words.subList(start, end)
+        return if (remaining.any { it.confidence >= 0.55 }) remaining else words
+    }
+
+    private fun isRepetitiveLoop(tokens: List<String>, confidence: Double, recentSpeech: Boolean): Boolean {
+        if (tokens.size < 2) return false
+        val unique = tokens.toSet().size
+        // «la la», «oh oh», «ああ», «はい はい»
+        if (tokens.size == 2 && unique == 1 && (confidence < 0.88 || !recentSpeech)) return true
+        // «la la la», «の の の»
+        if (tokens.size == 3 && unique == 1 && confidence < 0.86) return true
+        if (tokens.size >= 4) {
+            if (unique == 1) return true
+            // Bucle de 2 palabras («oh yeah oh yeah», «thank you thank you»).
+            val isPairLoop = tokens.size % 2 == 0 &&
+                (0 until tokens.size step 2).all { tokens[it] == tokens[0] && tokens[it + 1] == tokens[1] }
+            if (isPairLoop && confidence < 0.92) return true
+            if (unique * 2 <= tokens.size && confidence < 0.90) return true
+        }
+        return false
+    }
+
+    private fun effectiveConfidenceOf(transcript: Transcript, words: List<Word>): Double {
+        val wordAvg = words.takeIf { it.isNotEmpty() }?.map { it.confidence }?.average()
         return when {
             wordAvg == null -> transcript.confidence
             transcript.confidence < 0.9999 && wordAvg < 0.9999 -> minOf(transcript.confidence, wordAvg)
             wordAvg < 0.9999 -> wordAvg
             else -> transcript.confidence
+        }
+    }
+
+    /**
+     * Detecta bucles de frases fantasma entre resultados consecutivos durante música continua
+     * (p. ej. «Thank you» o «はい» repetidos cada pocos segundos mientras suena una canción).
+     * Puro: el reloj lo pasa quien llama para pruebas deterministas en JVM.
+     */
+    class HallucinationLoopGuard(private val windowMs: Long = 12_000L) {
+        private data class Seen(val key: String, val atMs: Long)
+        private val recent = ArrayDeque<Seen>()
+
+        /** Devuelve `true` si la frase corta es una repetición fantasma que conviene descartar. */
+        fun shouldSuppress(text: String, confidence: Double, nowMs: Long): Boolean {
+            val key = text.lowercase().replace(STRIP_PUNCT, " ").replace(MULTI_SPACE, " ").trim()
+            if (key.isEmpty()) return false
+            while (recent.firstOrNull()?.let { nowMs - it.atMs > windowMs } == true) {
+                recent.removeFirst()
+            }
+            if (effectiveWordCount(key) > 4) return false
+            val priorCount = recent.count { it.key == key }
+            recent.addLast(Seen(key, nowMs))
+            while (recent.size > 12) recent.removeFirst()
+            return priorCount >= 2 || (priorCount >= 1 && confidence < 0.93)
+        }
+
+        fun reset() {
+            recent.clear()
         }
     }
 
@@ -606,8 +759,8 @@ class TranslationBatcher(private val delayMs: Long, private val maxChars: Int, p
 
     private companion object {
         const val MAX_WAITING = 120
-        // En vivo una frase de hace >4,5 s ya perdió sincronía con el video (las pistas VTT pasan now=0).
-        const val LIVE_TTL_MS = 4_500L
+        // En vivo una frase de hace >3,2 s ya perdió sincronía con el video (las pistas VTT pasan now=0).
+        const val LIVE_TTL_MS = 3_200L
     }
 }
 
@@ -663,9 +816,37 @@ class CaptionText(var maxChars: Int = 150) {
         internal const val MAX_UNIT_WAIT_MS = 1_600L
         /** Una pausa breve solo cierra la frase si ya tiene sentido propio (~3 palabras o ~5–6 caracteres CJK). */
         internal const val MIN_UNIT_WORDS_AT_PAUSE = 3
+        /** Si la cláusula acaba en partícula/conector inconcluso, espera hasta aquí antes de cerrar en pausa breve. */
+        internal const val INCOMPLETE_CLAUSE_MAX_WORDS = 10
 
         private val SENTENCE_END = Regex("""[.!?…。！？]["'»”’)\]]*$""")
         private val NOT_WORD = Regex("[^\\p{L}\\p{N}]+")
+        private val JP_INCOMPLETE_SUFFIXES = listOf(
+            "けれど", "ながら", "という", "ってば", "から", "ので", "けど", "のに", "なら", "たら", "では", "じゃ", "って",
+            "は", "が", "を", "に", "で", "へ", "と", "の", "も", "や", "て"
+        )
+        private val LATIN_INCOMPLETE_WORDS = setOf(
+            "and", "or", "but", "so", "because", "that", "which", "who", "if", "when", "while",
+            "to", "of", "in", "on", "for", "with", "the", "a", "an", "my", "your", "their",
+            "y", "o", "pero", "porque", "que", "de", "del", "al", "en", "con", "para", "por",
+            "el", "la", "los", "las", "un", "una", "unos", "unas", "mi", "tu", "su"
+        )
+
+        /**
+         * Detecta fragmentos cortados a mitad de cláusula (p. ej. japonés terminado en `は`/`が`/`て`/`けど`
+         * antes del verbo o negación final `ない`, o inglés/español en preposición/conjunción).
+         */
+        fun endsWithIncompleteClause(text: String): Boolean {
+            val trimmed = text.trim()
+            if (trimmed.isEmpty() || SENTENCE_END.containsMatchIn(trimmed)) return false
+            val last = trimmed.last()
+            if (last == '、' || last == ',' || last == ':' || last == ';' || last == '—') return true
+            if (CaptionProtocol.containsUnspacedScript(trimmed)) {
+                return JP_INCOMPLETE_SUFFIXES.any { trimmed.endsWith(it) }
+            }
+            val lastWord = trimmed.substringAfterLast(' ').lowercase().replace(NOT_WORD, "")
+            return lastWord in LATIN_INCOMPLETE_WORDS
+        }
 
         /** La última voz fue hace más de [delayMs]: el subtítulo ya no debe verse. */
         fun expired(lastVoiceAt: Long, now: Long, delayMs: Long): Boolean = lastVoiceAt > 0L && now - lastVoiceAt > delayMs
@@ -795,7 +976,11 @@ class CaptionText(var maxChars: Int = 150) {
     private fun group(segment: Segment) {
         if (open.isNotEmpty()) {
             val speakerChanged = segment.speechBreak == SpeechBreak.SPEAKER
-            val longPause = segment.speechBreak == SpeechBreak.PAUSE && words(open) >= MIN_UNIT_WORDS_AT_PAUSE
+            val openWords = words(open)
+            val incomplete = endsWithIncompleteClause(joinedOpen())
+            val longPause = segment.speechBreak == SpeechBreak.PAUSE &&
+                openWords >= MIN_UNIT_WORDS_AT_PAUSE &&
+                (!incomplete || openWords >= INCOMPLETE_CLAUSE_MAX_WORDS)
             if (speakerChanged || longPause) closeOpen()
         }
         open += segment
@@ -803,14 +988,21 @@ class CaptionText(var maxChars: Int = 150) {
     }
 
     private fun closeOpenAtPause() {
-        if (open.isNotEmpty() && words(open) >= MIN_UNIT_WORDS_AT_PAUSE) closeOpen()
+        if (open.isEmpty()) return
+        val openWords = words(open)
+        if (openWords < MIN_UNIT_WORDS_AT_PAUSE) return
+        if (endsWithIncompleteClause(joinedOpen()) && openWords < INCOMPLETE_CLAUSE_MAX_WORDS) return
+        closeOpen()
     }
+
+    private fun joinedOpen(): String =
+        open.fold("") { acc, seg -> CaptionProtocol.joinCaptionParts(acc, seg.original) }
 
     private fun closeOpen() {
         if (open.isEmpty()) return
         val id = open.first().id
         open.forEach { it.unit = id }
-        val joined = open.fold("") { acc, seg -> CaptionProtocol.joinCaptionParts(acc, seg.original) }
+        val joined = joinedOpen()
         ready.addLast(Unit(id, joined))
         while (ready.size > MAX_READY) ready.removeFirst()
         open.clear()
@@ -912,6 +1104,10 @@ class CaptionText(var maxChars: Int = 150) {
             segment.translated = if (index == 0) text else ""
             segment.provisional = provisional
         }
+        if (draftSource.isNotEmpty() && !covers(draftText, draftSource)) {
+            draftSource = ""
+            draftTranslated = ""
+        }
     }
 
     /** true si la frase [id] ya cuenta con alguna traducción (definitiva o provisional). */
@@ -921,18 +1117,23 @@ class CaptionText(var maxChars: Int = 150) {
     private fun normalized(text: String) = text.lowercase().replace(NOT_WORD, " ").trim()
 
     /**
-     * [draft] empieza por [source] en límites de palabra (o por carácter en japonés/chino/tailandés,
-     * que no llevan espacios entre palabras).
+     * [draft] empieza por [source] en límites de palabra (o por carácter en japonés/chino/tailandés)
+     * y cubre una parte sustancial de la frase actual: evita congelar una traducción vieja de 3 palabras
+     * cuando la frase ya creció mucho o cambió de sentido (p. ej. negación final en japonés).
      */
     private fun covers(draft: String, source: String): Boolean {
         val whole = normalized(draft)
         val prefix = normalized(source)
-        if (prefix.isEmpty()) return false
-        if (whole == prefix || whole.startsWith("$prefix ")) return true
-        if (!whole.startsWith(prefix)) return false
-        val boundaryPrev = prefix.last()
-        val boundaryNext = whole[prefix.length]
-        return CaptionProtocol.isUnspacedChar(boundaryPrev) || CaptionProtocol.isUnspacedChar(boundaryNext)
+        if (prefix.isEmpty() || !whole.startsWith(prefix)) return false
+        val unspaced = CaptionProtocol.containsUnspacedScript(whole)
+        val boundaryOk = whole == prefix ||
+            whole.startsWith("$prefix ") ||
+            CaptionProtocol.isUnspacedChar(prefix.last()) ||
+            CaptionProtocol.isUnspacedChar(whole[prefix.length])
+        if (!boundaryOk) return false
+        val maxTail = if (unspaced) 6 else 24
+        val ratioOk = if (unspaced) prefix.length * 2 >= whole.length else prefix.length * 3 >= whole.length
+        return ratioOk || whole.length - prefix.length <= maxTail
     }
 
     private fun draftTranslationFor(draft: String): String? =
