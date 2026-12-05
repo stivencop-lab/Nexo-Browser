@@ -72,6 +72,8 @@ object PhantomShield {
         "protectionLevel", "annoyancesEnabled", "cryptominerEnabled", "gpcEnabled", "queryStrippingEnabled",
         "disabled_domains", "allowed_domains", "user_cosmetic_rules", "aiConfig"
     )
+    /** Llamadas de las extensiones NXR (content scripts): las valida `NxrRuntime` con su token. */
+    private val NXR_KINDS = setOf("nxr_storage", "nxr_message", "nxr_error", "nxr_reply")
     private const val MAX_TAB_LOG = 40
     private const val MAX_USER_ZAPS_PER_SITE = 30
     private const val MAX_USER_ZAP_SITES = 100
@@ -886,18 +888,21 @@ object PhantomShield {
             if (result !== PageBridge.LATER) done(answer(call.id, result))
             return
         }
-        if (call.kind == "nxr_storage" || call.kind == "nxr_message" || call.kind == "nxr_error") {
+        if (call.kind in NXR_KINDS) {
             if (session == null) return done(answer(call.id, null, "Sesión no disponible."))
-            val reply = com.nexo.browser.extensions.nxr.NxrRuntime.onPageMessage(
+            val nxr = com.nexo.browser.extensions.nxr.NxrRuntime
+            val reply = nxr.onPageMessage(
                 sessionKey = session.sessionUid.toInt(),
                 docGen = session.documentGeneration(),
                 isPrivate = session.isPrivate,
                 origin = origin,
                 isMainFrame = isMainFrame,
                 kind = call.kind,
-                payload = call.payload as? JSONObject
+                payload = call.payload as? JSONObject,
+                // La respuesta de la hoja de la extensión llega más tarde (runtime.sendMessage → popup).
+                done = { later -> done(answer(call.id, later.result, later.error)) }
             )
-            done(answer(call.id, reply.result, reply.error))
+            if (reply !== nxr.PENDING) done(answer(call.id, reply.result, reply.error))
             return
         }
         when (call.kind) {

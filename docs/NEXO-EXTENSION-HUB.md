@@ -77,17 +77,17 @@ La ficha muestra el estado del complemento.
 
 | # | API / Capacidad | Estado en NXR | Alcance real y limitación en Cefrium 0.22.0 |
 | --- | --- | --- | --- |
-| 1 | `storage` | **Soportada** | `chrome.storage.local` aislado por extensión y origen (4 MiB por extensión). La sincronización entre contextos sigue pendiente. |
+| 1 | `storage` | **Soportada** | `chrome.storage.local`, `sync` y `session` como áreas separadas, aisladas por extensión y origen (4 MiB por extensión). `storage.onChanged` (y `storage.local.onChanged`) informa `oldValue`/`newValue` reales y llega entre el popup y los content scripts de la pestaña activa. |
 | 2 | `i18n` | **Soportada** | `chrome.i18n.getMessage` y `getUILanguage` usando `_locales` del paquete. |
 | 3 | `host_permissions` | **Soportada** | Validación `MatchPattern`, revocación por sitio y bloqueo en pestañas privadas por defecto. |
-| 4 | `runtime` | **Limitada** | `id`, `getManifest()`, `getURL()`, `onMessage`/`sendMessage` locales; sin *service worker* persistente. |
+| 4 | `runtime` | **Limitada** | `id`, `getManifest()`, `getURL()`, `onMessage` con `sendResponse`, `return true` y promesas; `sendMessage` entre los content scripts y el popup abierto, con respuesta; `openOptionsPage()`. Sin *service worker* persistente: un `sendMessage` sin receptor falla como en Chrome («Receiving end does not exist»). |
 | 5 | `content_scripts` | **Limitada** | Inyección JS/CSS en `document_start`/`end`/`idle`; Cefrium 0.22.0 **no expone mundos V8 aislados** (el cierre NXR aísla tokens, pero comparte DOM/globales con la página). |
 | 6 | `action` | **Limitada** | Acción desde la ficha y popup HTML en un panel Cefrium adaptado al ancho, con puente NXR limitado. |
 | 7 | `options_ui` | **Limitada** | Ajustes de permisos y página HTML de opciones en un panel Cefrium con origen por extensión. |
-| 8 | `web_accessible_resources` | **Limitada** | Recursos validados contra *Zip Slip*; no se montan como `chrome-extension://` en el renderer. |
+| 8 | `web_accessible_resources` | **Limitada** | `chrome.runtime.getURL()` en un content script apunta a un origen HTTPS propio de la extensión (`https://<hash>.nxr-war.nexo.invalid/<id>/…`), y las URL `chrome-extension://__MSG_@@extension_id__/` de su CSS se reescriben a él. Solo se sirven las rutas declaradas, a las páginas de sus `matches` donde la extensión está autorizada. |
 | 9 | `activeTab` | **Limitada** | Acceso manual sobre la pestaña activa tras gesto explícito desde la hoja NXR. |
 | 10 | `clipboardWrite` | **Limitada** | Solo vía API web estándar tras gesto directo del usuario. |
-| 11 | `tabs` | **No soportada** | Cefrium 0.22.0 no expone `chrome.tabs` a terceros; el shim registra el límite en diagnóstico. |
+| 11 | `tabs` | **Limitada** | En el popup y las opciones: `tabs.query`, `get`, `sendMessage` con respuesta, `create`, `update` y `reload` sobre la pestaña activa (URL y título solo con permiso de sitio, `activeTab` o `tabs`). Los eventos de pestañas no se disparan y los content scripts no tienen `chrome.tabs`, igual que en Chrome. |
 | 12 | `scripting` | **No soportada** | Sin inyección dinámica `chrome.scripting` (solo `content_scripts` declarados). |
 | 13 | `alarms` | **No soportada** | Sin planificador persistente en segundo plano fuera del documento. |
 | 14 | `contextMenus` | **No soportada** | Menús contextuales de terceros no expuestos en Cefrium 0.22.0. |
@@ -97,6 +97,12 @@ La ficha muestra el estado del complemento.
 | 18 | `cookies` | **No soportada** | `chrome.cookies` bloqueado para terceros por aislamiento. |
 | 19 | `webRequest` | **No soportada** | Interceptación de red `webRequest` no disponible para terceros en API pública de Cefrium. |
 | 20 | `background.service_worker` | **No soportada** | *Service workers* MV3 persistentes, `debugger`, `proxy` y `nativeMessaging` no existen en la API pública de Cefrium 0.22.0. |
+
+### Código de escritorio que no se rompe
+
+El shim NXR define todos los espacios `chrome.*` habituales (`tabs`, `windows`, `alarms`, `contextMenus`/`menus`, `commands`, `notifications`, `cookies`, `webNavigation`, `webRequest`, `declarativeNetRequest`, `scripting`, `downloads`, `sidePanel`, `offscreen`, `management`, `idle`, `history`, `bookmarks`…). Lo que Cefrium no ofrece responde como Chrome cuando una llamada falla: `runtime.lastError` en el callback o promesa rechazada. Sus eventos aceptan oyentes y nunca se disparan. Así, `chrome.tabs.onUpdated.addListener(...)` ya no lanza un `TypeError` que detenga el resto del script. Cada API ausente se anota una sola vez en el diagnóstico de la extensión.
+
+En el popup, `window.close()` cierra la hoja de Nexo y `tabs.create` con una página propia (`options.html`) la abre en la misma hoja.
 
 ### Veredictos mostrados al usuario (`ExtensionCompatibility.InstallVerdict`)
 - **Compatible (`FULL`):** `content_scripts` ejecutables y permisos totalmente cubiertos.

@@ -176,9 +176,20 @@
   function seekElement(el, time) {
     try {
       if (el.seekable && el.seekable.length) {
-        const start = el.seekable.start(0);
-        const end = el.seekable.end(el.seekable.length - 1);
-        el.currentTime = Math.max(start, Math.min(end, time));
+        // Dentro del rango buscable; un rango que no deja ir en ese sentido ([0, 0] sin
+        // `Range`) no manda el medio al inicio al pedir adelantar.
+        const current = Number(el.currentTime) || 0;
+        let best = NaN, distance = Infinity;
+        for (let i = 0; i < el.seekable.length; i++) {
+          const start = Number(el.seekable.start(i)), end = Number(el.seekable.end(i));
+          if (!Number.isFinite(start) || Number.isNaN(end) || end < start) continue;
+          if (time >= start && time <= end) { best = time; distance = 0; break; }
+          const edge = time < start ? start : end;
+          if (Number.isFinite(edge) && Math.abs(edge - time) < distance) { best = edge; distance = Math.abs(edge - time); }
+        }
+        if (!Number.isFinite(best)) return;
+        if (distance > 0 && (time >= current ? best <= current + 0.05 : best >= current - 0.05)) return;
+        el.currentTime = Math.max(0, best);
       } else {
         const dur = Number(el.duration);
         el.currentTime = Number.isFinite(dur) && dur > 0 ? Math.max(0, Math.min(dur, time)) : Math.max(0, time);

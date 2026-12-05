@@ -77,7 +77,9 @@ object NexoMediaEngine {
         val bufferedAheadSec: Double = 0.0,
         /** `SystemClock.elapsedRealtime()` del informe: la página solo informa cambios. */
         val reportedAtMs: Long = 0L,
-        val muted: Boolean = false
+        val muted: Boolean = false,
+        /** La página deja saltar a otra posición (rango `seekable` de más de 1 s). */
+        val seekable: Boolean = true
     ) {
         /** Posición estimada ahora (extrapolada si se reproduce). */
         fun positionNow(nowMs: Long): Double {
@@ -139,7 +141,8 @@ object NexoMediaEngine {
         hasTextTracks: Boolean,
         loop: Boolean = false,
         bufferedAheadSec: Double = 0.0,
-        muted: Boolean = false
+        muted: Boolean = false,
+        seekable: Boolean = true
     ) {
         val prev = snapshots[tabId]
         val cleanRate = MediaSitePrefs.clampSpeed(playbackRate)
@@ -157,7 +160,8 @@ object NexoMediaEngine {
             loop = loop,
             bufferedAheadSec = if (bufferedAheadSec.isFinite() && bufferedAheadSec > 0) bufferedAheadSec else 0.0,
             reportedAtMs = SystemClock.elapsedRealtime(),
-            muted = muted
+            muted = muted,
+            seekable = seekable
         )
         snapshots[tabId] = next
 
@@ -186,8 +190,11 @@ object NexoMediaEngine {
         PageBridge.sendMediaCommand(session, JSONObject().put("action", command))
 
     fun sendSeekRelative(session: EngineSession?, deltaSeconds: Int): Boolean {
-        if (deltaSeconds != 0) LiveCaptions.onVideoSeeked(session)
-        return PageBridge.sendMediaCommand(session, JSONObject().put("action", "seek_relative").put("delta", deltaSeconds))
+        if (deltaSeconds == 0) return false
+        LiveCaptions.onVideoSeeked(session)
+        val sent = PageBridge.sendMediaCommand(session, JSONObject().put("action", "seek_relative").put("delta", deltaSeconds))
+        if (sent) applyOptimisticSeek(session) { snap, now -> snap.positionNow(now) + deltaSeconds }
+        return sent
     }
 
     fun sendSpeed(session: EngineSession?, speed: Float): Boolean {
@@ -196,8 +203,34 @@ object NexoMediaEngine {
     }
 
     fun sendSeekTo(session: EngineSession?, seconds: Double): Boolean {
+        if (!seconds.isFinite()) return false
         LiveCaptions.onVideoSeeked(session)
-        return PageBridge.sendMediaCommand(session, JSONObject().put("action", "seek_to").put("time", seconds.coerceAtLeast(0.0)))
+        val target = seconds.coerceAtLeast(0.0)
+        val sent = PageBridge.sendMediaCommand(session, JSONObject().put("action", "seek_to").put("time", target))
+        if (sent) applyOptimisticSeek(session) { _, _ -> target }
+        return sent
+    }
+
+    /**
+     * La página confirma el salto ~250 ms después (su informe va con retardo). Mientras tanto
+     * la barra, el tiempo y los toques seguidos parten del destino y no de la posición vieja:
+     * antes la barra volvía atrás un instante y los saltos seguidos se pisaban.
+     */
+    private fun applyOptimisticSeek(session: EngineSession?, target: (MediaSnapshot, Long) -> Double) {
+        val tabId = session?.let { TabManager.tabForSession(it)?.id } ?: return
+        val snap = snapshots[tabId]?.takeIf { it.present && it.seekable } ?: return
+        val now = SystemClock.elapsedRealtime()
+        snapshots[tabId] = snap.copy(
+            currentTimeSec = optimisticSeekPosition(target(snap, now), snap.durationSec),
+            reportedAtMs = now
+        )
+        if (listeners.isNotEmpty()) main.post { listeners.forEach { it.onMediaStateChanged(tabId) } }
+    }
+
+    /** Destino optimista acotado a [0, duración] (puro: probado en la JVM). */
+    internal fun optimisticSeekPosition(target: Double, durationSec: Double): Double {
+        val clean = if (target.isFinite()) target.coerceAtLeast(0.0) else 0.0
+        return if (durationSec.isFinite() && durationSec > 0.0) clean.coerceAtMost(durationSec) else clean
     }
 
     /** Velocidad temporal mientras se mantiene pulsado (se deshace al soltar). */
@@ -494,13 +527,15 @@ object NexoMediaEngine {
         private val onExitPlayer: () -> Unit = {},
         private val onToggleCaptions: () -> Unit = {},
         private val onOpenPip: () -> Unit = {},
-        private val onModeChanged: (Boolean) -> Unit = {}
+        private val onModeChanged: (Boolean) -> Unit = {},
+        /** Los controles inferiores aparecen o se ocultan (los subtítulos se apartan de la barra). */
+        private val onControlsChanged: () -> Unit = {}
     ) {
         constructor(
             activity: Activity,
             hostContainer: com.nexo.browser.PullRefreshLayout,
             onOpenPanel: () -> Unit
-        ) : this(activity, hostContainer, onOpenPanel, {}, {}, {}, {})
+        ) : this(activity, hostContainer, onOpenPanel, {}, {}, {}, {}, {})
         private var overlayRoot: FrameLayout? = null
         private var topScrim: View? = null
         private var bottomScrim: View? = null
@@ -613,6 +648,16 @@ object NexoMediaEngine {
 
         fun isAttached(): Boolean = overlayRoot != null
         fun isNexoMode(): Boolean = nexoMode && overlayRoot != null
+
+        /**
+         * Alto (px) que ocupan ahora los controles inferiores del Reproductor Nexo. Los subtítulos
+         * en vivo se colocan por encima: antes tapaban la barra de progreso y se quedaban sus toques.
+         */
+        fun bottomControlsInset(): Int {
+            val bar = bottomCinemaBar ?: return 0
+            if (!nexoMode || locked || !controlsVisible || bar.visibility != View.VISIBLE) return 0
+            return bar.height.takeIf { it > 0 } ?: dp(110f)
+        }
 
         fun setActive(fullscreen: Boolean, nexoPlayer: Boolean = false) {
             if (!fullscreen) {
@@ -1037,6 +1082,10 @@ object NexoMediaEngine {
                     scrubPreviewPill?.visibility = View.GONE
                     scheduleAutoHide()
                 }
+                onBlockedTap = {
+                    if (lastDurationSec <= 0.0) showHud("En directo: no hay una posición a la que saltar") else showNotSeekable()
+                    scheduleAutoHide()
+                }
             }
             bottomBar.addView(barSeek, LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(42f)
@@ -1249,6 +1298,8 @@ object NexoMediaEngine {
             }
             webLockBtn?.text = if (locked) "Desbloquear" else "Bloquear"
             webLockBtn?.contentDescription = if (locked) "Desbloquear los toques" else "Bloquear los toques"
+            // Tras medir la barra: los subtítulos se recolocan por encima de ella (o bajan al ocultarla).
+            overlayRoot?.post { if (overlayRoot != null) onControlsChanged() }
         }
 
         private fun setControlsVisible(visible: Boolean, animate: Boolean = true) {
@@ -1390,7 +1441,7 @@ object NexoMediaEngine {
                 seekBar?.setState(
                     progress = if (duration > 0.0) (pos / duration).toFloat() else 1f,
                     buffered = if (duration > 0.0) ((pos + bufferedAhead) / duration).toFloat() else 1f,
-                    seekable = duration > 0.0
+                    seekable = duration > 0.0 && canSeekNow()
                 )
                 updateTimeLabel(pos, duration)
             }
@@ -1493,7 +1544,22 @@ object NexoMediaEngine {
             showHud(if (next) "Repetir activado" else "Repetir desactivado")
         }
 
+        /** El video de la página admite saltos (sin informe de la página se intenta igualmente). */
+        private fun canSeekNow(): Boolean {
+            val snap = snapshot(TabManager.activeTab()?.id) ?: return true
+            return !snap.present || snap.seekable
+        }
+
+        private fun showNotSeekable() {
+            showHud("Este video no permite adelantar ni retroceder")
+        }
+
         private fun triggerButtonSeek(forward: Boolean) {
+            if (!canSeekNow()) {
+                showNotSeekable()
+                scheduleAutoHide()
+                return
+            }
             val step = MediaSitePrefs.forSite(activity, TabManager.activeTab()?.url).seekStepSec
             val delta = if (forward) step else -step
             sendSeekRelative(session(), delta)
@@ -1629,7 +1695,7 @@ object NexoMediaEngine {
                             return if (nexoMode) true else passThrough(event)
                         }
                         Mode.SCRUB -> if (event.actionMasked == MotionEvent.ACTION_UP && scrubDelta != 0) {
-                            sendSeekRelative(session(), scrubDelta)
+                            if (canSeekNow()) sendSeekRelative(session(), scrubDelta) else showNotSeekable()
                         }
                         Mode.HOLD -> {
                             sendHoldSpeed(session(), false)
@@ -1725,6 +1791,10 @@ object NexoMediaEngine {
         }
 
         private fun seekTap(zone: MediaGestures.Zone, now: Long) {
+            if (!canSeekNow()) {
+                showNotSeekable()
+                return
+            }
             val step = MediaSitePrefs.forSite(activity, TabManager.activeTab()?.url).seekStepSec
             val forward = zone == MediaGestures.Zone.RIGHT
             chainSeconds = if (now < chainUntilMs && chainZone == zone) chainSeconds + step else step
@@ -1845,6 +1915,8 @@ object NexoMediaEngine {
         var onScrubMove: ((Float) -> Unit)? = null
         var onScrubEnd: ((Float) -> Unit)? = null
         var onScrubCancel: (() -> Unit)? = null
+        /** Toque en la barra cuando el video no deja saltar (directo o servidor sin rangos). */
+        var onBlockedTap: (() -> Unit)? = null
 
         private val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x47FFFFFF }
         private val bufferPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x7AFFFFFF }
@@ -1870,7 +1942,10 @@ object NexoMediaEngine {
         override fun performClick(): Boolean = super.performClick()
 
         override fun onTouchEvent(event: MotionEvent): Boolean {
-            if (!seekable) return false
+            if (!seekable) {
+                if (event.actionMasked == MotionEvent.ACTION_UP) onBlockedTap?.invoke()
+                return event.actionMasked == MotionEvent.ACTION_DOWN || event.actionMasked == MotionEvent.ACTION_UP
+            }
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     parent?.requestDisallowInterceptTouchEvent(true)

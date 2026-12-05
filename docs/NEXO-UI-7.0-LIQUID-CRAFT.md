@@ -51,8 +51,9 @@ y modo. Los acentos de UI 6.x se migran al leerlos (`BrowserPrefs.migrateAccent`
 - Las hojas usan `FLAG_BLUR_BEHIND` (desenfoque real de lo que hay detrás, incluida la superficie
   de Chromium) cuando el sistema lo permite; Nexo AI además escala la web al 96 %.
 - Movimiento: `NexoMotion` (SpringAnimation, rigidez 380, amortiguación 0.82) en hojas, dock,
-  Scroll Compacto, píldora de Nexo AI, indicador de pestañas e interruptores. Respeta la
-  reducción de movimiento del sistema.
+  píldora de Nexo AI, indicador de pestañas e interruptores. Las barras que entran y salen al
+  desplazarse usan `NexoMotion.slide` (rigidez 620, sin rebote, sin escala ni transparencia).
+  Respeta la reducción de movimiento del sistema.
 
 ## Navegación: Liquid Split Chrome
 
@@ -61,8 +62,9 @@ y modo. Los acentos de UI 6.x se migran al leerlos (`BrowserPrefs.migrateAccent`
 - Píldora de cristal `[candado] dominio [recargar]` + clúster desacoplado
   `[Aperture] [pestañas] [•••]`. Deslizar la píldora cambia de pestaña (con seguimiento elástico)
   y hacia arriba abre el deck.
-- Scroll Compacto: al bajar, el cromo se pliega en una mini-píldora centrada de 34dp
-  (objetivo táctil de 48dp) con candado y dominio; al subir o tocarla, vuelve.
+- Al bajar por la página, la barra sale por abajo en línea recta y al subir vuelve (como en
+  Chrome). Sustituye al antiguo «Scroll Compacto», que la plegaba en una mini-píldora con un
+  efecto de profundidad. Se desactiva en **Ocultar la barra al desplazar**.
 - Modo privado: cristal ahumado e icono eye-off en la píldora; solo Burner muestra un chip (abre el buzón).
 - Dock Clásico refinado disponible en Configuración › Navegación › Barra inferior.
 - **Decisión consciente:** la página web fluye por detrás del cromo inferior, pero empieza bajo la
@@ -93,5 +95,5 @@ y modo. Los acentos de UI 6.x se migran al leerlos (`BrowserPrefs.migrateAccent`
 ## Accesibilidad
 
 - Texto principal ≥ 7:1, secundario y acciones ≥ 4.5:1 en todas las superficies y acentos
-  (pruebas JVM). Controles con objetivos de 48dp (segmentados, muestras de acento, mini-píldora,
+  (pruebas JVM). Controles con objetivos de 48dp (segmentados, muestras de acento,
   acciones fantasma y cerrar pestaña); `UiThemeRegressionTest` los comprueba al 200 % de fuente.

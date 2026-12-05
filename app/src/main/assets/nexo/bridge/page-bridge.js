@@ -49,6 +49,10 @@
   let shadowScanInterval = SHADOW_SCAN_INTERVAL_MS;
   let shadowVideos = [];
   let videoKnown = false;
+  // Este documento es un iframe (reproductores incrustados de otro dominio).
+  const isSubframe = (function() { try { return Boolean(window.top) && window !== window.top; } catch (_) { return true; } })();
+  // Un iframe ya informó de un video: debe avisar también cuando desaparece.
+  let subframeReported = false;
 
   function installVisibilityGuard() {
     if (visibilityHandler) return;
@@ -639,12 +643,7 @@
       video.play().catch(() => {});
     } else if (command === "seek_backward" || command === "seek_forward") {
       // En directo, limitar el salto a la ventana realmente disponible.
-      if (video.seekable.length) {
-        const start = video.seekable.start(0);
-        const end = video.seekable.end(video.seekable.length - 1);
-        const delta = command === "seek_backward" ? -10 : 10;
-        try { video.currentTime = Math.max(start, Math.min(end, video.currentTime + delta)); } catch (_) {}
-      }
+      seekVideo(video, mediaTime(video) + (command === "seek_backward" ? -10 : 10));
     }
     lastStateKey = "";
     scheduleVideoReport();
@@ -677,6 +676,59 @@
     return Number.isFinite(value) ? value : 0;
   }
 
+  /**
+   * Destino de una búsqueda dentro de `video.seekable`, o NaN si no se puede saltar.
+   *
+   * Antes se recortaba el destino al final del último rango sin más: con un rango
+   * degenerado ([0, 0] en servidores sin `Range`, o mientras el reproductor aún no
+   * declara su duración) «adelantar 10 s» mandaba el video al segundo 0. Ahora un
+   * salto nunca va en sentido contrario al pedido y, si no hay hacia dónde ir, no se
+   * toca `currentTime`.
+   */
+  function seekTarget(video, target) {
+    if (!video || !Number.isFinite(target)) return NaN;
+    let ranges = null;
+    try { ranges = video.seekable; } catch (_) {}
+    if (!ranges || !ranges.length) return NaN;
+    const current = mediaTime(video);
+    const forward = target >= current;
+    let best = NaN;
+    let bestDistance = Infinity;
+    for (let i = 0; i < ranges.length; i++) {
+      let start, end;
+      try { start = Number(ranges.start(i)); end = Number(ranges.end(i)); } catch (_) { continue; }
+      if (!Number.isFinite(start) || Number.isNaN(end) || end < start) continue;
+      if (target >= start && target <= end) return Math.max(0, target);
+      const edge = target < start ? start : end;
+      if (!Number.isFinite(edge)) continue;
+      const distance = Math.abs(edge - target);
+      if (distance < bestDistance) { best = edge; bestDistance = distance; }
+    }
+    if (!Number.isFinite(best)) return NaN;
+    if (forward ? best <= current + 0.05 : best >= current - 0.05) return NaN;
+    return Math.max(0, best);
+  }
+
+  function seekVideo(video, target) {
+    const next = seekTarget(video, target);
+    if (!Number.isFinite(next)) return false;
+    try { video.currentTime = next; } catch (_) { return false; }
+    return true;
+  }
+
+  /** El video deja saltar a otra posición (más de 1 s de rango buscable). */
+  function canSeek(video) {
+    try {
+      const ranges = video && video.seekable;
+      if (!ranges || !ranges.length) return false;
+      let span = 0;
+      for (let i = 0; i < ranges.length; i++) span += Math.max(0, Number(ranges.end(i)) - Number(ranges.start(i)));
+      return span >= 1;
+    } catch (_) {
+      return false;
+    }
+  }
+
   function decodedFrames(video) {
     try {
       if (typeof video.getVideoPlaybackQuality === "function") {
@@ -692,8 +744,11 @@
     try {
       const time = mediaTime(video) + (forward ? 0.05 : 0);
       if (video.seekable && video.seekable.length) {
+        // Solo dentro del rango buscable: un rango [0, 0] (sin `Range`) no reinicia el video.
+        const next = seekTarget(video, time);
+        if (!Number.isFinite(next)) return false;
         const end = video.seekable.end(video.seekable.length - 1);
-        video.currentTime = Math.min(time, Math.max(0, end - 0.05));
+        video.currentTime = Number.isFinite(end) ? Math.min(next, Math.max(0, end - 0.05)) : next;
       } else {
         video.currentTime = time;
       }
@@ -1712,12 +1767,16 @@
     refreshNexoPlayerIsolation();
 
     if (!port) return;
-    // PageBridge descarta video_state fuera del marco principal; evitar escaneos DOM y IPC en iframes.
-    const isSubframe = (function() { try { return Boolean(window.top) && window !== window.top; } catch (_) { return true; } })();
-    if (isSubframe) return;
-
     // Una pestaña oculta (en segundo plano) no necesita escanear el DOM.
     if (document.visibilityState === "hidden" && !pipActive) return;
+
+    // Un iframe solo informa cuando él tiene el reproductor (sitios que incrustan el video
+    // de otro dominio): así Nexo conoce su duración y su posición para la barra del
+    // Reproductor Nexo. Nunca escanea por sondeo: solo tras eventos de sus propios medios.
+    if (isSubframe) {
+      reportSubframeVideo();
+      return;
+    }
 
     const videos = collectVideos().filter(visibleEnough);
     const activePlayerVideo = nexoPlayerActive && nexoPlayerTarget && String(nexoPlayerTarget.tagName || "").toUpperCase() === "VIDEO" && nexoPlayerTarget.isConnected
@@ -1757,11 +1816,15 @@
       tracks: hasTracks,
       loop: Boolean(best && best.loop),
       muted: Boolean(best && best.muted),
-      buffered: best ? bufferedAhead(best) : 0
+      buffered: best ? bufferedAhead(best) : 0,
+      seek: best ? canSeek(best) : false
     };
 
+    // La duración y si se puede saltar cuentan como cambio (siguiente video de una lista
+    // con el mismo tamaño, metadatos que llegan tarde); la posición no: Nexo la extrapola.
     const key = `${state.present}|${state.playing}|${state.width}|${state.height}|` +
-      `${state.rx}|${state.ry}|${state.rw}|${state.rh}|${state.rate}|${state.drm}|${state.tracks}|${state.loop}|${state.muted}`;
+      `${state.rx}|${state.ry}|${state.rw}|${state.rh}|${state.rate}|${state.drm}|${state.tracks}|${state.loop}|${state.muted}|` +
+      `${Math.round(state.duration)}|${state.seek}`;
     const now = Date.now();
 
     if (key === lastStateKey && (!state.present || now - lastReportAt < HEARTBEAT_MS)) return;
@@ -1773,6 +1836,53 @@
     try {
       port.postMessage(state);
     } catch (_) {}
+  }
+
+  // Tamaño mínimo (px CSS) para que el video de un iframe cuente como reproductor y no como anuncio.
+  const SUBFRAME_MIN_AREA = 200 * 112;
+
+  function reportSubframeVideo() {
+    const playerVideo = nexoPlayerTarget && String(nexoPlayerTarget.tagName || "").toUpperCase() === "VIDEO" &&
+      nexoPlayerTarget.isConnected ? nexoPlayerTarget : null;
+    const videos = collectVideos().filter(video => visibleEnough(video) && hasMedia(video));
+    const best = playerVideo || bestVideo(videos, true) || bestVideo(videos, false);
+    let area = 0;
+    try {
+      const rect = best ? best.getBoundingClientRect() : null;
+      area = rect ? Math.round(rect.width * rect.height) : 0;
+    } catch (_) {}
+    const present = Boolean(best) && (best === playerVideo || area >= SUBFRAME_MIN_AREA);
+    if (!present && !subframeReported) return;
+    const rawRate = present ? Number(best.playbackRate || 1) : 1;
+    const rawTime = present ? Number(best.currentTime || 0) : 0;
+    const rawDur = present ? Number(best.duration || 0) : 0;
+    const state = {
+      type: "video_state",
+      sub: true,
+      area: present ? area : 0,
+      present,
+      playing: present && isPlaying(best),
+      width: present ? Number(best.videoWidth || best.clientWidth || 0) : 0,
+      height: present ? Number(best.videoHeight || best.clientHeight || 0) : 0,
+      rate: Number.isFinite(rawRate) ? Math.round(rawRate * 100) / 100 : 1,
+      time: Number.isFinite(rawTime) && rawTime >= 0 ? Math.round(rawTime * 10) / 10 : 0,
+      duration: Number.isFinite(rawDur) && rawDur > 0 ? Math.round(rawDur * 10) / 10 : 0,
+      drm: Boolean(present && best.mediaKeys),
+      tracks: (function() { try { return Boolean(present && best.textTracks && best.textTracks.length > 0); } catch (_) { return false; } })(),
+      loop: Boolean(present && best.loop),
+      muted: Boolean(present && best.muted),
+      buffered: present ? bufferedAhead(best) : 0,
+      seek: present ? canSeek(best) : false
+    };
+    const key = `sub|${state.present}|${state.playing}|${state.width}|${state.height}|${state.rate}|${state.drm}|` +
+      `${state.tracks}|${state.loop}|${state.muted}|${Math.round(state.duration)}|${state.seek}`;
+    const now = Date.now();
+    if (key === lastStateKey && (!state.present || now - lastReportAt < HEARTBEAT_MS)) return;
+    lastStateKey = key;
+    lastReportAt = now;
+    subframeReported = state.present;
+    videoKnown = state.present;
+    try { port.postMessage(state); } catch (_) {}
   }
 
   /** Comandos de Nexo Media Engine: velocidad, salto configurable, play/pause, silencio, modo cine y CC. */
@@ -1842,15 +1952,7 @@
     if (action === "seek_to") {
       const time = Number(message.time);
       if (!Number.isFinite(time) || time < 0) return;
-      try {
-        if (video.seekable && video.seekable.length) {
-          const start = video.seekable.start(0);
-          const end = video.seekable.end(video.seekable.length - 1);
-          video.currentTime = Math.max(start, Math.min(end, time));
-        } else {
-          video.currentTime = time;
-        }
-      } catch (_) {}
+      seekVideo(video, time);
       lastStateKey = "";
       scheduleVideoReport();
       return;
@@ -1873,17 +1975,8 @@
     if (action === "seek_relative") {
       const delta = Math.max(-600, Math.min(600, Number(message.delta) || 0));
       if (!delta) return;
-      try {
-        if (video.seekable && video.seekable.length) {
-          const start = video.seekable.start(0);
-          const end = video.seekable.end(video.seekable.length - 1);
-          video.currentTime = Math.max(start, Math.min(end, mediaTime(video) + delta));
-        } else {
-          const dur = Number(video.duration);
-          const next = Math.max(0, mediaTime(video) + delta);
-          video.currentTime = Number.isFinite(dur) && dur > 0 ? Math.min(dur, next) : next;
-        }
-      } catch (_) {}
+      // Durante un salto en curso `currentTime` ya devuelve el destino: los toques seguidos se suman.
+      seekVideo(video, mediaTime(video) + delta);
       lastStateKey = "";
       scheduleVideoReport();
     }
@@ -1937,10 +2030,17 @@
     "loadedmetadata",
     "canplay",
     "waiting",
-    "ratechange"
+    "ratechange",
+    "durationchange"
   ].forEach(type => {
     document.addEventListener(type, scheduleVideoReport, true);
   });
+
+  // Tras un salto (de Nexo o del propio sitio) Nexo necesita la posición nueva al momento.
+  document.addEventListener("seeked", () => {
+    lastStateKey = "";
+    scheduleVideoReport();
+  }, true);
 
   // El desplazamiento solo importa si hay un video (su rectángulo cambia).
   window.addEventListener("scroll", () => {
