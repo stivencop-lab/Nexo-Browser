@@ -834,3 +834,83 @@ test('video seeked event notifies captions_seek to flush stale live subtitles im
   h.fire('seeked', v);
   assert.equal(h.reports.some(m => m.type === 'captions_seek'), true);
 });
+
+test('Reproductor Nexo: seeking forward never rewinds to the start when the seekable range is degenerate', () => {
+  const h = harness(), v = h.video();
+  v.tagName = 'VIDEO';
+  v.currentTime = 30;
+  // Servidor sin `Range`: Chromium solo declara [0, 0] como buscable.
+  v.seekable = { length: 1, start: () => 0, end: () => 0 };
+  h.message({ type: 'media_command', action: 'seek_relative', delta: 10 });
+  assert.equal(v.currentTime, 30, '+10 s must not send the video back to 0');
+  h.message({ type: 'media_command', action: 'seek_to', time: 90 });
+  assert.equal(v.currentTime, 30);
+  h.command('seek_forward');
+  assert.equal(v.currentTime, 30);
+  h.message({ type: 'media_command', action: 'seek_relative', delta: -60 });
+  assert.equal(v.currentTime, 0, 'going back can still reach the start');
+  h.tick(300);
+  const report = h.reports.filter(m => m.type === 'video_state').pop();
+  assert.equal(report.seek, false, 'Nexo learns that this video cannot be seeked');
+});
+
+test('Reproductor Nexo: seeks land inside the seekable range and accumulate', () => {
+  const h = harness(), v = h.video();
+  v.tagName = 'VIDEO';
+  v.seekable = { length: 1, start: () => 0, end: () => 600 };
+  v.currentTime = 50;
+  h.message({ type: 'media_command', action: 'set_nexo_player', active: true });
+  h.message({ type: 'media_command', action: 'seek_relative', delta: 10 });
+  h.message({ type: 'media_command', action: 'seek_relative', delta: 10 });
+  assert.equal(v.currentTime, 70);
+  h.message({ type: 'media_command', action: 'seek_to', time: 590 });
+  assert.equal(v.currentTime, 590);
+  h.message({ type: 'media_command', action: 'seek_relative', delta: 30 });
+  assert.equal(v.currentTime, 600, 'clamped to the end of the video');
+  h.tick(300);
+  const report = h.reports.filter(m => m.type === 'video_state').pop();
+  assert.equal(report.seek, true);
+  assert.equal(report.time, 600);
+});
+
+test('a seek made by the site is reported at once with the new position', () => {
+  const h = harness(), v = h.video();
+  h.tick(2100);
+  const before = h.reports.filter(m => m.type === 'video_state').length;
+  v.currentTime = 12;
+  h.fire('seeked', v);
+  h.tick(300);
+  const reports = h.reports.filter(m => m.type === 'video_state');
+  assert.ok(reports.length > before, 'seeked forces a fresh video_state');
+  assert.equal(reports.pop().time, 12);
+});
+
+test('an iframe that hosts the player reports its video (without its relative rectangle)', () => {
+  const frameWindow = Object.assign(new EventTarget(), { top: {}, scrollY: 0, devicePixelRatio: 1 });
+  const h = harness({ window: frameWindow }), v = h.video();
+  v.tagName = 'VIDEO';
+  v.duration = 300;
+  h.changed();
+  h.tick(300);
+  const report = h.reports.filter(m => m.type === 'video_state').pop();
+  assert.equal(report.sub, true);
+  assert.equal(report.present, true);
+  assert.equal(report.duration, 300);
+  assert.equal(report.area, 640 * 360);
+  assert.equal('rx' in report, false);
+  // Sin reproductor el iframe avisa una vez y luego calla.
+  v.currentSrc = ''; v.readyState = 0;
+  h.changed(); h.tick(300);
+  assert.equal(h.reports.filter(m => m.type === 'video_state').pop().present, false);
+  const count = h.reports.length;
+  h.changed(); h.tick(300);
+  assert.equal(h.reports.length, count);
+});
+
+test('a small ad video inside an iframe is not reported as the player', () => {
+  const frameWindow = Object.assign(new EventTarget(), { top: {}, scrollY: 0, devicePixelRatio: 1 });
+  const h = harness({ window: frameWindow }), v = h.video();
+  v.getBoundingClientRect = () => ({ left: 0, top: 0, width: 150, height: 90 });
+  h.changed(); h.tick(300);
+  assert.equal(h.reports.some(m => m.type === 'video_state'), false);
+});

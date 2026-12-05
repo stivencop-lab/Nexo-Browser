@@ -508,39 +508,6 @@
                         android:textAllCaps="false"
                         android:textSize="11sp" />
             </com.nexo.browser.GestureDock>
-
-            <!-- Scroll Compacto: mini-píldora centrada de 32dp (objetivo táctil de 48dp). -->
-            <LinearLayout
-                android:id="@+id/miniPill"
-                android:layout_width="wrap_content"
-                android:layout_height="@dimen/touch_target"
-                android:layout_gravity="center_horizontal|bottom"
-                android:layout_marginBottom="4dp"
-                android:clickable="true"
-                android:focusable="true"
-                android:gravity="center"
-                android:orientation="horizontal"
-                android:paddingStart="16dp"
-                android:paddingEnd="18dp"
-                android:visibility="gone">
-
-                <ImageView
-                    android:id="@+id/miniLock"
-                    android:layout_width="13dp"
-                    android:layout_height="13dp"
-                    android:layout_marginEnd="6dp"
-                    android:importantForAccessibility="no"
-                    android:src="@drawable/ic_lock" />
-
-                <TextView
-                    android:id="@+id/miniDomain"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:ellipsize="middle"
-                    android:maxWidth="220dp"
-                    android:singleLine="true"
-                    android:textSize="13sp" />
-            </LinearLayout>
         </FrameLayout>
 
         <!-- Dock Clásico refinado (opcional en Configuración). -->

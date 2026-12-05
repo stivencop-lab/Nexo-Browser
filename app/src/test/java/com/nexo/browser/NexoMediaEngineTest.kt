@@ -84,4 +84,44 @@ class NexoMediaEngineTest {
         assertFalse(paused.muted)
         assertEquals(10.0, paused.positionNow(9_000L), 0.001)
     }
+
+    @Test
+    fun optimisticSeekStaysInsideTheVideo() {
+        assertEquals(70.0, NexoMediaEngine.optimisticSeekPosition(70.0, 120.0), 0.001)
+        assertEquals(120.0, NexoMediaEngine.optimisticSeekPosition(150.0, 120.0), 0.001)
+        assertEquals(0.0, NexoMediaEngine.optimisticSeekPosition(-8.0, 120.0), 0.001)
+        // Sin duración (directo o metadatos pendientes) solo se evita lo negativo.
+        assertEquals(500.0, NexoMediaEngine.optimisticSeekPosition(500.0, 0.0), 0.001)
+        assertEquals(0.0, NexoMediaEngine.optimisticSeekPosition(Double.NaN, 120.0), 0.001)
+    }
+
+    @Test
+    fun snapshotIsSeekableUnlessThePageSaysOtherwise() {
+        val snap = NexoMediaEngine.MediaSnapshot(tabId = "t", present = true, durationSec = 60.0)
+        assertTrue("old reports without the flag keep seeking enabled", snap.seekable)
+        assertFalse(snap.copy(seekable = false).seekable)
+    }
+
+    @Test
+    fun iframePlayerRoutingSendsCommandsToTheFrameThatOwnsTheVideo() {
+        // Con video propio en la página principal, solo a ella (no a anuncios en iframes).
+        assertEquals("top", SubframeVideo.commandTarget("seek_relative", mainVideo = true, videoFrame = null))
+        // Reproductor incrustado: solo a su iframe.
+        assertEquals("abc", SubframeVideo.commandTarget("seek_to", mainVideo = false, videoFrame = "abc"))
+        // Sin datos: como antes, a todos los marcos.
+        assertEquals(null, SubframeVideo.commandTarget("play", mainVideo = false, videoFrame = null))
+        // El modo cine y el desfase de subtítulos necesitan a todos los marcos.
+        assertEquals(null, SubframeVideo.commandTarget("set_nexo_player", mainVideo = false, videoFrame = "abc"))
+        assertEquals(null, SubframeVideo.commandTarget("set_caption_offset", mainVideo = true, videoFrame = null))
+    }
+
+    @Test
+    fun iframePlayerSelectionPrefersThePlayingOrClearlyLargerVideo() {
+        assertTrue(SubframeVideo.takesOver(null, "a", false, false, 0, 100))
+        assertTrue(SubframeVideo.takesOver("a", "a", true, false, 100, 100))
+        assertTrue(SubframeVideo.takesOver("a", "b", false, true, 900, 100))
+        assertFalse(SubframeVideo.takesOver("a", "b", true, false, 100, 900))
+        assertFalse(SubframeVideo.takesOver("a", "b", false, false, 100, 140))
+        assertTrue(SubframeVideo.takesOver("a", "b", false, false, 100, 200))
+    }
 }
