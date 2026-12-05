@@ -114,7 +114,7 @@ dependencies {
     implementation("androidx.dynamicanimation:dynamicanimation:1.1.0")
     // WebSocket para los subtítulos en vivo (Deepgram).
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
-    implementation("com.google.re2j:re2j:1.8")
+    implementation("com.google.re2j:re2j:1.9")
 
     testImplementation("junit:junit:4.13.2")
     // org.json real en las pruebas JVM (el de Android es un stub).
