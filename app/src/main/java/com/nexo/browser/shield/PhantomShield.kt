@@ -8,6 +8,7 @@ import com.cefrium.CefriumBrowser
 import com.cefrium.CefriumContentRequest
 import com.cefrium.CefriumContentResponse
 import com.cefrium.CefriumProfile
+import com.cefrium.CefriumRequestChange
 import com.cefrium.CefriumResourceInterceptor
 import com.nexo.browser.BrowserPrefs
 import com.nexo.browser.PageBridge
@@ -72,6 +73,8 @@ object PhantomShield {
         "protectionLevel", "annoyancesEnabled", "cryptominerEnabled", "gpcEnabled", "queryStrippingEnabled",
         "disabled_domains", "allowed_domains", "user_cosmetic_rules", "aiConfig"
     )
+    /** Llamadas de las extensiones NXR (content scripts): las valida `NxrRuntime` con su token. */
+    private val NXR_KINDS = setOf("nxr_storage", "nxr_message", "nxr_error", "nxr_reply")
     private const val MAX_TAB_LOG = 40
     private const val MAX_USER_ZAPS_PER_SITE = 30
     private const val MAX_USER_ZAP_SITES = 100
@@ -630,6 +633,39 @@ object PhantomShield {
             }
         }
 
+        /**
+         * Hilo de red, antes de enviar (Cefrium 0.23.0): la cabecera `Sec-GPC: 1` de Global
+         * Privacy Control y las acciones `upgradeScheme`, `redirect` y `modifyHeaders` de
+         * `declarativeNetRequest` de las extensiones NXR. Debe ser rápido: sin E/S.
+         */
+        override fun onBeforeSendRequest(request: CefriumBrowser.ResourceRequest): CefriumRequestChange? {
+            val url = request.url ?: return null
+            if (!url.startsWith("http://") && !url.startsWith("https://")) return null
+            var change: CefriumRequestChange? = null
+            val owner = tab
+            if (owner != null) {
+                val type = ShieldPolicy.typeFromEngine(request.type?.name.orEmpty(), url)
+                val top = request.topLevelUrl?.takeIf { it.isNotEmpty() } ?: owner.topUrl ?: url
+                val document = request.documentUrl?.takeIf { it.isNotEmpty() } ?: top
+                val dnr = runCatching {
+                    com.nexo.browser.extensions.nxr.DnrBridge.modify(url, document, top, type, request.method.orEmpty(), owner.isPrivate)
+                }.getOrNull()
+                if (dnr != null) {
+                    val built = CefriumRequestChange()
+                    dnr.redirectUrl?.let { built.redirectTo(it) }
+                    for (op in dnr.headers) {
+                        val value = op.value
+                        if (value == null) built.removeHeader(op.name) else built.setHeader(op.name, value)
+                    }
+                    change = built
+                }
+            }
+            if (started && effectiveGpcEnabled()) {
+                change = (change ?: CefriumRequestChange()).setHeader(GPC_HEADER, "1")
+            }
+            return change
+        }
+
         /** La URL ya no lleva respuesta propia (otra decisión, sitio pausado, escudo apagado). */
         private fun forget(url: String): Boolean {
             if (!answers.isEmpty()) answers.remove(url)
@@ -647,8 +683,16 @@ object PhantomShield {
         }
     }
 
-    /** Con "solo propias" o "ninguna": cada cookie pasa por la política de Nexo. */
+    /**
+     * Con "solo propias" o "ninguna": cada cookie pasa por la política de Nexo. El
+     * motor llama a la firma con el sitio de primer nivel (0.23.0); la de tres
+     * argumentos queda como respaldo.
+     */
     private class CookieInterceptor(tab: ShieldTab) : Interceptor(tab) {
+        override fun onCanSendCookie(url: String?, firstPartyUrl: String?, name: String?, value: String?): Boolean =
+            cookieAllowed(tab, url, firstPartyUrl)
+        override fun onCanSaveCookie(url: String?, firstPartyUrl: String?, name: String?, value: String?): Boolean =
+            cookieAllowed(tab, url, firstPartyUrl)
         override fun onCanSendCookie(url: String?, name: String?, value: String?): Boolean = cookieAllowed(tab, url)
         override fun onCanSaveCookie(url: String?, name: String?, value: String?): Boolean = cookieAllowed(tab, url)
     }
@@ -678,16 +722,18 @@ object PhantomShield {
     }
 
     private const val MAX_ANSWERS = 256
+    /** Global Privacy Control (https://privacycg.github.io/gpc-spec/): la señal también viaja por HTTP. */
+    private const val GPC_HEADER = "Sec-GPC"
     private val workerAnswers = ConcurrentHashMap<String, ShieldDecision>()
 
-    /** Política de cookies: "propias" compara el sitio de la cookie con el de la página principal. */
-    private fun cookieAllowed(tab: ShieldTab?, url: String?): Boolean = when (cookieMode) {
+    /**
+     * Política de cookies: "propias" compara el sitio de la cookie con el de primer nivel.
+     * [firstPartyUrl] es el que da Cefrium 0.23.0 (exacto en iframes anidados y workers);
+     * `null` en la firma antigua, que usa el host de la pestaña.
+     */
+    private fun cookieAllowed(tab: ShieldTab?, url: String?, firstPartyUrl: String? = null): Boolean = when (cookieMode) {
         BrowserPrefs.COOKIES_NONE -> false
-        BrowserPrefs.COOKIES_FIRST_PARTY -> {
-            val top = tab?.topHost?.takeIf(String::isNotBlank)
-            val host = url?.let(UrlParts::host)?.takeIf(String::isNotBlank)
-            host != null && (top == null || UrlParts.siteOf(top) == UrlParts.siteOf(host))
-        }
+        BrowserPrefs.COOKIES_FIRST_PARTY -> ShieldPolicy.isFirstPartyCookie(url, firstPartyUrl, tab?.topHost)
         else -> true
     }
 
@@ -760,8 +806,12 @@ object PhantomShield {
                 onQuery(queryId, request, origin, true, callback)
 
             override fun onQuery(queryId: Long, request: String, origin: String, isMainFrame: Boolean, callback: CefriumBrowser.QueryCallback): Boolean {
-                onPageQuery(tab, request, origin, isMainFrame, singleShot(callback))
+                onPageQuery(tab, request, origin, isMainFrame, singleShot(callback), queryId)
                 return true
+            }
+
+            override fun onQueryCanceled(queryId: Long) {
+                tab.channel.cancel(queryId)
             }
         })
     }
@@ -780,7 +830,7 @@ object PhantomShield {
                 val parsed = channel.parse(request) ?: return false
                 val deliver = singleShot(callback)
                 if (parsed.message == null) {
-                    if (parsed.wait) channel.awaitEvents(parsed.since, parsed.waiterKey, isMainFrame, deliver)
+                    if (parsed.wait) channel.awaitEvents(parsed.since, parsed.waiterKey, isMainFrame, queryId, deliver)
                     else deliver(channel.envelope(null, parsed.since))
                     return true
                 }
@@ -792,6 +842,10 @@ object PhantomShield {
                 }
                 sync.set(false)
                 return true
+            }
+
+            override fun onQueryCanceled(queryId: Long) {
+                channel.cancel(queryId)
             }
         })
     }
@@ -838,11 +892,12 @@ object PhantomShield {
         request: String,
         origin: String,
         isMainFrame: Boolean,
-        deliver: (String) -> Unit
+        deliver: (String) -> Unit,
+        queryId: Long = PageChannel.NO_QUERY
     ) {
         val parsed = tab.channel.parse(request) ?: return deliver(tab.channel.envelope(null, -1))
         if (parsed.message == null) {
-            if (parsed.wait) tab.channel.awaitEvents(parsed.since, parsed.waiterKey, isMainFrame, deliver)
+            if (parsed.wait) tab.channel.awaitEvents(parsed.since, parsed.waiterKey, isMainFrame, queryId, deliver)
             else deliver(tab.channel.envelope(null, parsed.since))
             return
         }
@@ -886,18 +941,21 @@ object PhantomShield {
             if (result !== PageBridge.LATER) done(answer(call.id, result))
             return
         }
-        if (call.kind == "nxr_storage" || call.kind == "nxr_message" || call.kind == "nxr_error") {
+        if (call.kind in NXR_KINDS) {
             if (session == null) return done(answer(call.id, null, "Sesión no disponible."))
-            val reply = com.nexo.browser.extensions.nxr.NxrRuntime.onPageMessage(
+            val nxr = com.nexo.browser.extensions.nxr.NxrRuntime
+            val reply = nxr.onPageMessage(
                 sessionKey = session.sessionUid.toInt(),
                 docGen = session.documentGeneration(),
                 isPrivate = session.isPrivate,
                 origin = origin,
                 isMainFrame = isMainFrame,
                 kind = call.kind,
-                payload = call.payload as? JSONObject
+                payload = call.payload as? JSONObject,
+                // La respuesta de la hoja de la extensión llega más tarde (runtime.sendMessage → popup).
+                done = { later -> done(answer(call.id, later.result, later.error)) }
             )
-            done(answer(call.id, reply.result, reply.error))
+            if (reply !== nxr.PENDING) done(answer(call.id, reply.result, reply.error))
             return
         }
         when (call.kind) {

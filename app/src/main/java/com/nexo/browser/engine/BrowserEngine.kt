@@ -35,8 +35,11 @@ interface BrowserEngine {
 
     fun parseState(raw: String): EngineSessionState?
 
-    /** Conexión anticipada a una URL que el usuario va a abrir. */
-    fun speculativeConnect(context: Context, url: String)
+    /**
+     * Conexión anticipada (DNS, TCP y TLS) a una URL que el usuario va a abrir, en el
+     * perfil normal o en el privado ([isPrivate]). Solo una pista: no descarga nada.
+     */
+    fun speculativeConnect(context: Context, url: String, isPrivate: Boolean = false)
 
     /** Borra cookies, caché y almacenamiento web de todos los perfiles. */
     fun clearAllData(context: Context, onDone: (Boolean, String?) -> Unit)

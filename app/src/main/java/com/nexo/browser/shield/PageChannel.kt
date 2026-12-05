@@ -19,14 +19,15 @@ import org.json.JSONObject
  *   en cuanto [push] publica un evento nuevo (alcanza también a iframes y al
  *   anfitrión oculto sin `evaluateJavaScript` ni temporizadores).
  *
- * Como Cefrium 0.22.0 no expone `onQueryCanceled` en `QueryHandler`, el mapa
- * de esperas se acota a [MAX_WAITERS] por clave de marco y se limpia en
- * [reset] y [dispose].
+ * Desde Cefrium 0.23.0, `QueryHandler.onQueryCanceled` avisa cuando el marco de
+ * una consulta aparcada navega, se recarga o desaparece: [cancel] suelta su
+ * espera al momento. El tope [MAX_WAITERS] por clave de marco se mantiene como
+ * defensa ante páginas con muchos iframes, y [reset] / [dispose] lo vacían todo.
  *
  * Sin Android: se prueba en la JVM.
  */
 class PageChannel {
-    private class Waiter(val since: Long, val mainFrame: Boolean, val parkedAt: Long, val deliver: (String) -> Unit)
+    private class Waiter(val since: Long, val mainFrame: Boolean, val parkedAt: Long, val queryId: Long, val deliver: (String) -> Unit)
 
     private val lock = Any()
     private val events = ArrayDeque<Pair<Long, String>>()
@@ -94,8 +95,17 @@ class PageChannel {
      * - Si `since < 0` (saludo inicial), responde al instante con `{seq}` sin repetir eventos antiguos.
      * - Si ya existen eventos con `n > since`, los entrega de inmediato.
      * - En caso contrario, aparca [deliver] hasta el siguiente [push].
+     *
+     * [queryId] es el id de la consulta `cefriumQuery` que se aparca, para que
+     * [cancel] la suelte si el motor la cancela ([NO_QUERY] si no hay).
      */
-    fun awaitEvents(since: Long, waiterKey: String?, mainFrame: Boolean = false, deliver: (String) -> Unit) {
+    fun awaitEvents(
+        since: Long,
+        waiterKey: String?,
+        mainFrame: Boolean = false,
+        queryId: Long = NO_QUERY,
+        deliver: (String) -> Unit
+    ) {
         connected = true
         var displaced: Waiter? = null
         val immediate = synchronized(lock) {
@@ -114,7 +124,7 @@ class PageChannel {
                         if (candidate == null) return@synchronized RETRY
                         displaced = waiters.remove(candidate.key)
                     }
-                    waiters[key] = Waiter(since, mainFrame, now, deliver)
+                    waiters[key] = Waiter(since, mainFrame, now, queryId, deliver)
                     null
                 }
             }
@@ -157,6 +167,19 @@ class PageChannel {
         return json.toString()
     }
 
+    /**
+     * El motor canceló la consulta [queryId] (su marco navegó o desapareció):
+     * suelta su espera sin responder. Devuelve si había una aparcada.
+     */
+    fun cancel(queryId: Long): Boolean {
+        if (queryId == NO_QUERY) return false
+        return synchronized(lock) {
+            val key = waiters.entries.firstOrNull { it.value.queryId == queryId }?.key ?: return@synchronized false
+            waiters.remove(key)
+            true
+        }
+    }
+
     /** Documento nuevo en la página principal: libera esperas obsoletas hasta que el nuevo marco pregunte. */
     fun reset() {
         connected = false
@@ -175,6 +198,8 @@ class PageChannel {
     companion object {
         const val MAX_EVENTS = 64
         const val MAX_WAITERS = 32
+        /** Espera sin consulta del motor asociada (pruebas, llamadas internas). */
+        const val NO_QUERY = Long.MIN_VALUE
         private const val WAITER_LEASE_NS = 45_000_000_000L
         private const val RETRY = "{\"retryAfter\":1500}"
         const val MAX_REQUEST = 512 * 1024

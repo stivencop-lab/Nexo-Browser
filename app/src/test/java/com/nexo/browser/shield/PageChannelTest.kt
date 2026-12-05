@@ -177,4 +177,35 @@ class PageChannelTest {
         assertEquals(listOf("update"), events(requireNotNull(mainReply)))
     }
 
+    @Test fun canceledQueryReleasesItsWaiterWithoutAnswer() {
+        val channel = PageChannel()
+        val gone = mutableListOf<String>()
+        val alive = mutableListOf<String>()
+        channel.awaitEvents(0, "f_gone", queryId = 41L) { gone += it }
+        channel.awaitEvents(0, "f_alive", queryId = 42L) { alive += it }
+        assertEquals(2, channel.pendingWaiterCount())
+
+        assertTrue(channel.cancel(41L))
+        assertEquals(1, channel.pendingWaiterCount())
+        assertFalse(channel.cancel(41L))
+        assertFalse(channel.cancel(PageChannel.NO_QUERY))
+
+        channel.push("update")
+        assertTrue(gone.isEmpty())
+        assertEquals(listOf("update"), events(alive.single()))
+    }
+
+    @Test fun canceledQueriesFreeRoomBeforeTheCapIsReached() {
+        val channel = PageChannel()
+        repeat(PageChannel.MAX_WAITERS) { index ->
+            channel.awaitEvents(0, "frame_$index", queryId = index.toLong()) {}
+        }
+        repeat(PageChannel.MAX_WAITERS) { index -> channel.cancel(index.toLong()) }
+        assertEquals(0, channel.pendingWaiterCount())
+        val replies = mutableListOf<String>()
+        channel.awaitEvents(0, "new_subframe", queryId = 99L) { replies += it }
+        assertTrue(replies.isEmpty())
+        assertEquals(1, channel.pendingWaiterCount())
+    }
+
 }

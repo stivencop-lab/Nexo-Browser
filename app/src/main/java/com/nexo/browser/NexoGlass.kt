@@ -390,6 +390,38 @@ object NexoMotion {
         return anim
     }
 
+    /** Desplazamiento vertical sin rebote: barras que entran y salen de la pantalla al desplazarse. */
+    const val SLIDE_STIFFNESS = 620f
+
+    /**
+     * Desliza [view] hasta [targetY] con un muelle críticamente amortiguado (sin rebote, sin
+     * escala ni transparencia): la barra entra y sale en línea recta, sin efecto de profundidad.
+     */
+    fun slide(view: View, targetY: Float, onEnd: (() -> Unit)? = null): SpringAnimation {
+        @Suppress("UNCHECKED_CAST")
+        val anim = (view.getTag(R.id.nexo_spring_ty) as? SpringAnimation)
+            ?: SpringAnimation(view, DynamicAnimation.TRANSLATION_Y).also { view.setTag(R.id.nexo_spring_ty, it) }
+        anim.spring = SpringForce(targetY)
+            .setStiffness(SLIDE_STIFFNESS)
+            .setDampingRatio(SpringForce.DAMPING_RATIO_NO_BOUNCY)
+        if (onEnd != null) {
+            anim.addEndListener(object : DynamicAnimation.OnAnimationEndListener {
+                override fun onAnimationEnd(animation: DynamicAnimation<*>?, canceled: Boolean, value: Float, velocity: Float) {
+                    animation?.removeEndListener(this)
+                    if (!canceled) onEnd()
+                }
+            })
+        }
+        if (NexoUi.reducedMotion(view.context)) {
+            anim.cancel()
+            view.translationY = targetY
+            onEnd?.invoke()
+        } else {
+            anim.animateToFinalPosition(targetY)
+        }
+        return anim
+    }
+
     /** Pulsación física breve (escala y vuelta) para respuestas táctiles. */
     fun pulse(view: View, to: Float = 0.92f) {
         if (NexoUi.reducedMotion(view.context)) return

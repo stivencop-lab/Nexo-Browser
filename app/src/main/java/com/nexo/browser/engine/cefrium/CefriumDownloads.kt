@@ -113,7 +113,8 @@ internal class CefriumFileDownload(
     override val uri: String,
     private val file: java.io.File,
     override val suggestedName: String?,
-    override val mimeType: String?
+    override val mimeType: String?,
+    override val replayable: Boolean = true
 ) : EngineDownload {
     override fun discard() {
         file.delete()

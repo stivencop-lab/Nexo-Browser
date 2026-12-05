@@ -206,7 +206,7 @@ internal object ShieldAiHost {
                     if (answered.compareAndSet(false, true)) runCatching { callback.success(response) }
                 }
                 if (parsed.message == null) {
-                    if (parsed.wait) pageChannel.awaitEvents(parsed.since, parsed.waiterKey, isMainFrame, deliver)
+                    if (parsed.wait) pageChannel.awaitEvents(parsed.since, parsed.waiterKey, isMainFrame, queryId, deliver)
                     else deliver(pageChannel.envelope(null, parsed.since))
                     return true
                 }
@@ -218,6 +218,10 @@ internal object ShieldAiHost {
                 }
                 sync.set(false)
                 return true
+            }
+
+            override fun onQueryCanceled(queryId: Long) {
+                pageChannel.cancel(queryId)
             }
         }
         web.setQueryHandler(CefriumBrowser.QueryOriginPolicy.exactly(PhantomShield.PANEL_ORIGIN), handler)

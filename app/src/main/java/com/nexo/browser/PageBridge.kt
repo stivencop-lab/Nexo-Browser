@@ -20,8 +20,9 @@ import java.util.WeakHashMap
  * van a todos los marcos, al principal (`top`) o a uno solo (su token). Las
  * reglas: los marcos con video se ofrecen para los
  * subtítulos, Nexo concede la captura al mejor en 200 ms y solo ese marco
- * puede enviar audio y estados; el estado del video para el mini reproductor
- * solo lo da el marco principal.
+ * puede enviar audio y estados. El estado del video para el mini reproductor y
+ * el Reproductor Nexo lo da el marco principal; si este no tiene video, el iframe
+ * con el reproductor más relevante (sin su rectángulo, que es relativo al iframe).
  *
  * Todo en el hilo principal.
  */
@@ -49,6 +50,12 @@ object PageBridge {
         var pip: PipState? = null
         var mediaFrame: String? = null
         var mediaPlaying = false
+        /** El marco principal tiene un video propio (manda sobre los iframes). */
+        var mainVideo = false
+        /** Iframe con el reproductor cuando el marco principal no tiene video (incrustados de otro dominio). */
+        var videoFrame: String? = null
+        var videoFramePlaying = false
+        var videoFrameArea = 0
         val audioLimiter = AudioChunkRateLimiter(AUDIO_BURST_CAPACITY, AUDIO_REFILL_INTERVAL_MS)
     }
 
@@ -94,6 +101,7 @@ object PageBridge {
             }
             if (state.owner == frame) releaseOwner(session, state)
             if (state.mediaFrame == frame) mediaState(session, state, frame, JSONObject())
+            if (state.videoFrame == frame) clearVideoFrame(session, state)
             return
         }
         if (type == "content_script_ready") {
@@ -107,7 +115,7 @@ object PageBridge {
             if (!type.startsWith("captions_")) send(session, captionsOn(session), frame)
         }
         when (type) {
-            "video_state" -> if (isMainFrame) videoState(session, json)
+            "video_state" -> if (isMainFrame) mainVideoState(session, state, json) else subframeVideoState(session, state, frame, json)
             "media_state" -> if (isMainFrame || frame in state.frames) mediaState(session, state, frame, json)
             "scroll_dir" -> if (isMainFrame) onScrollDirection?.invoke(session, json.optString("dir") == "down", json.optInt("y", 0))
             else -> captions(session, state, frame, json)
@@ -151,6 +159,53 @@ object PageBridge {
         }
     }
 
+    private fun mainVideoState(session: EngineSession, state: State, json: JSONObject) {
+        val present = json.optBoolean("present", false)
+        state.mainVideo = present
+        if (present) {
+            state.videoFrame = null
+            state.videoFramePlaying = false
+            state.videoFrameArea = 0
+        } else if (state.videoFrame != null) {
+            // El latido del marco principal sin video no borra el reproductor del iframe.
+            return
+        }
+        videoState(session, json)
+    }
+
+    /** Video de un iframe: solo cuenta si el marco principal no tiene uno; gana el que suena o el más grande. */
+    private fun subframeVideoState(session: EngineSession, state: State, frame: String, json: JSONObject) {
+        if (state.mainVideo || frame !in state.frames) return
+        val present = json.optBoolean("present", false)
+        val playing = present && json.optBoolean("playing", false)
+        val area = json.optInt("area", 0).coerceAtLeast(0)
+        val current = state.videoFrame
+        if (!present) {
+            if (current == frame) clearVideoFrame(session, state)
+            return
+        }
+        val takes = SubframeVideo.takesOver(
+            current = current, candidate = frame,
+            currentPlaying = state.videoFramePlaying, candidatePlaying = playing,
+            currentArea = state.videoFrameArea, candidateArea = area
+        )
+        if (!takes) return
+        state.videoFrame = frame
+        state.videoFramePlaying = playing
+        state.videoFrameArea = area
+        // El rectángulo de un iframe es relativo a él: el mini video usa el aislamiento CSS.
+        val sanitized = JSONObject(json.toString())
+        for (key in listOf("rx", "ry", "rw", "rh")) sanitized.remove(key)
+        videoState(session, sanitized)
+    }
+
+    private fun clearVideoFrame(session: EngineSession, state: State) {
+        state.videoFrame = null
+        state.videoFramePlaying = false
+        state.videoFrameArea = 0
+        if (!state.mainVideo) videoState(session, JSONObject().put("present", false))
+    }
+
     private fun videoState(session: EngineSession, json: JSONObject) {
         val tab = TabManager.tabForSession(session) ?: return
         val rx = json.optInt("rx", 0)
@@ -180,7 +235,9 @@ object PageBridge {
                 hasTextTracks = json.optBoolean("tracks", false),
                 loop = json.optBoolean("loop", false),
                 bufferedAheadSec = json.optDouble("buffered", 0.0),
-                muted = json.optBoolean("muted", false)
+                muted = json.optBoolean("muted", false),
+                // Informes antiguos (sin el campo) se consideran buscables, como antes.
+                seekable = json.optBoolean("seek", true)
             )
         }
     }
@@ -386,11 +443,21 @@ object PageBridge {
         return send(cefrium, JSONObject().put("type", "pip_command").put("command", command), "top")
     }
 
-    /** Envía una orden de Nexo Media Engine (velocidad, salto, play/pause o desplazamiento CC). */
+    /**
+     * Envía una orden de Nexo Media Engine (velocidad, salto, play/pause o desplazamiento CC).
+     * Con el reproductor en un iframe, la orden va solo a ese marco: antes llegaba a todos y
+     * un salto también movía otros videos de la página (anuncios, vistas previas). El modo
+     * cine y el desplazamiento de subtítulos siguen yendo a todos (el marco principal aísla
+     * el iframe y el iframe aísla su video).
+     */
     fun sendMediaCommand(session: EngineSession?, payload: JSONObject): Boolean {
         val cefrium = cefrium(session) ?: return false
         val msg = JSONObject(payload.toString()).put("type", "media_command")
-        return send(cefrium, msg)
+        val state = states[cefrium]
+        val target = state?.let {
+            SubframeVideo.commandTarget(payload.optString("action"), mainVideo = it.mainVideo, videoFrame = it.videoFrame)
+        }
+        return send(cefrium, msg, target)
     }
 
     fun sendLifecycle(session: EngineSession?, foreground: Boolean): Boolean {
@@ -450,6 +517,10 @@ object PageBridge {
         state.offers = null
         state.mediaFrame = null
         state.mediaPlaying = false
+        state.mainVideo = false
+        state.videoFrame = null
+        state.videoFramePlaying = false
+        state.videoFrameArea = 0
     }
 
     fun forget(session: EngineSession) {
@@ -457,4 +528,33 @@ object PageBridge {
     }
 
     private val LANGUAGE = Regex("[a-zA-Z]{2,3}(-[A-Za-z]{2,4})?")
+}
+
+/** Reglas puras (probadas en la JVM) para el reproductor que vive en un iframe. */
+internal object SubframeVideo {
+    /** Órdenes que deben llegar a todos los marcos. */
+    private val BROADCAST = setOf("set_nexo_player", "set_caption_offset")
+
+    /** ¿El video del marco [candidate] pasa a ser el reproductor de la pestaña? */
+    fun takesOver(
+        current: String?,
+        candidate: String,
+        currentPlaying: Boolean,
+        candidatePlaying: Boolean,
+        currentArea: Int,
+        candidateArea: Int
+    ): Boolean = when {
+        current == null || current == candidate -> true
+        candidatePlaying && !currentPlaying -> true
+        currentPlaying && !candidatePlaying -> false
+        else -> candidateArea > currentArea * 3L / 2L
+    }
+
+    /** Marco destino de una orden multimedia: `top`, un iframe concreto o `null` (todos). */
+    fun commandTarget(action: String, mainVideo: Boolean, videoFrame: String?): String? = when {
+        action in BROADCAST -> null
+        mainVideo -> "top"
+        videoFrame != null -> videoFrame
+        else -> null
+    }
 }

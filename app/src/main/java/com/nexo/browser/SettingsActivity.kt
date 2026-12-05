@@ -502,7 +502,7 @@ class SettingsActivity : Activity() {
             BrowserPrefs.setMinimalStart(this, it)
             NexoUi.glassToast(this, "Guardado")
         }.apply { setPadding(0, paddingTop, 0, paddingBottom) })
-        autoHideBars.text = "Contraer al desplazar"
+        autoHideBars.text = "Ocultar la barra al desplazar"
         dockGestures.text = "Deslizar la barra para cambiar de pestaña"
         addMalwareScanRows()
     }

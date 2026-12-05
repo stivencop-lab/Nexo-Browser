@@ -242,3 +242,213 @@ test('nxr-runtime-shim supports baseUrl, storage quotas, platform/browser info, 
 });
 
 
+
+function makeRecordingQuery(handler) {
+  const calls = [];
+  const query = ({ request, onSuccess }) => {
+    const msg = JSON.parse(JSON.parse(request).m);
+    calls.push(msg);
+    let result = null;
+    let error = null;
+    try {
+      result = handler ? handler(msg) : null;
+    } catch (err) {
+      error = err.message;
+    }
+    const reply = error ? { id: msg.id, error } : { id: msg.id, result: result === undefined ? null : result };
+    onSuccess(JSON.stringify({ reply: JSON.stringify(reply) }));
+  };
+  return { query, calls };
+}
+
+const tick = () => new Promise(resolve => setImmediate(resolve));
+
+test('desktop extensions can register any chrome.* event without crashing, reported once per API', async () => {
+  const mock = makeRecordingQuery(() => true);
+  const scope = createNxrScope({ extId: 'pc@nxr.test', token: 't', manifest: { name: 'PC' }, query: mock.query });
+  const { chrome } = scope;
+  const noop = () => {};
+  assert.doesNotThrow(() => {
+    chrome.tabs.onUpdated.addListener(noop);
+    chrome.tabs.onActivated.addListener(noop);
+    chrome.tabs.onUpdated.addListener(noop);
+    chrome.runtime.onStartup.addListener(noop);
+    chrome.alarms.onAlarm.addListener(noop);
+    chrome.commands.onCommand.addListener(noop);
+    chrome.contextMenus.onClicked.addListener(noop);
+    chrome.webNavigation.onCompleted.addListener(noop);
+    chrome.webRequest.onBeforeRequest.addListener(noop, { urls: ['<all_urls>'] }, ['blocking']);
+    chrome.notifications.onClicked.addListener(noop);
+    chrome.permissions.onAdded.addListener(noop);
+    chrome.windows.onFocusChanged.addListener(noop);
+    chrome.storage.local.onChanged.addListener(noop);
+  });
+  assert.equal(chrome.tabs.onUpdated.hasListener(noop), true);
+  // contextMenus.create devuelve el id de forma síncrona, como Chrome.
+  assert.equal(chrome.contextMenus.create({ id: 'traducir', title: 'Traducir' }), 'traducir');
+  assert.equal(chrome.runtime.OnInstalledReason.INSTALL, 'install');
+  assert.equal(chrome.tabs.TAB_ID_NONE, -1);
+  assert.deepEqual(await chrome.alarms.getAll(), []);
+  assert.deepEqual(await chrome.declarativeNetRequest.getDynamicRules(), []);
+  assert.equal((await chrome.management.getSelf()).id, 'pc@nxr.test');
+  assert.equal(await chrome.idle.queryState(60), 'active');
+  await tick();
+  const reports = mock.calls.filter(c => c.kind === 'nxr_error' && c.payload.source === 'unsupported_api');
+  const updated = reports.filter(c => /tabs\.onUpdated/.test(c.payload.message));
+  assert.equal(updated.length, 1, 'cada API se anota una sola vez (el registro comparte el límite de frecuencia)');
+});
+
+test('unsupported APIs with a callback set runtime.lastError instead of rejecting', async () => {
+  const mock = makeRecordingQuery(() => true);
+  const { chrome } = createNxrScope({ extId: 'pc@nxr.test', token: 't', manifest: {}, query: mock.query });
+  const seen = await new Promise(resolve => {
+    const result = chrome.cookies.get({ url: 'https://example.com', name: 'x' }, value => {
+      resolve({ value, error: chrome.runtime.lastError && chrome.runtime.lastError.message });
+    });
+    assert.equal(result, undefined);
+  });
+  assert.equal(seen.value, undefined);
+  assert.match(seen.error, /no soportada/i);
+  assert.equal(chrome.runtime.lastError, null);
+});
+
+test('runtime.onMessage answers through sendResponse, return true and promises', async () => {
+  const mock = makeRecordingQuery(() => true);
+  const scope = createNxrScope({ extId: 'pc@nxr.test', token: 't', manifest: {}, query: mock.query });
+  const replies = () => mock.calls.filter(c => c.kind === 'nxr_reply').map(c => c.payload);
+
+  scope.chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+    if (msg.kind === 'sync') sendResponse({ echo: msg.value, from: sender.id });
+    if (msg.kind === 'later') { setTimeout(() => sendResponse('tarde'), 5); return true; }
+    if (msg.kind === 'promise') return Promise.resolve({ ok: 1 });
+    return undefined;
+  });
+
+  scope.dispatchIncoming({ __nxrEnvelope: 1, replyId: 'r1', message: { kind: 'sync', value: 7 } });
+  scope.dispatchIncoming({ __nxrEnvelope: 1, replyId: 'r2', message: { kind: 'later' } });
+  scope.dispatchIncoming({ __nxrEnvelope: 1, replyId: 'r3', message: { kind: 'promise' } });
+  scope.dispatchIncoming({ __nxrEnvelope: 1, replyId: 'r4', message: { kind: 'nadie' } });
+  await new Promise(resolve => setTimeout(resolve, 20));
+
+  const byId = Object.fromEntries(replies().map(r => [r.replyId, r]));
+  assert.deepEqual(byId.r1.response, { echo: 7, from: 'pc@nxr.test' });
+  assert.equal(byId.r1.none, false);
+  assert.equal(byId.r2.response, 'tarde');
+  assert.deepEqual(byId.r3.response, { ok: 1 });
+  assert.equal(byId.r4.none, true, 'sin respuesta: el canal se cierra enseguida');
+  assert.equal(byId.r4.listener, true);
+  assert.equal(replies().length, 4, 'una sola respuesta por mensaje');
+
+  // Mensajes sin sobre (acción de Nexo): ninguna respuesta.
+  scope.dispatchIncoming({ type: 'NXR_ACTION_CLICKED' });
+  await tick();
+  assert.equal(replies().length, 4);
+});
+
+test('storage areas travel to native, report real old values and sync from other contexts', async () => {
+  const store = { local: {}, sync: {} };
+  const mock = makeRecordingQuery(msg => {
+    if (msg.kind !== 'nxr_storage') return true;
+    const p = msg.payload;
+    const area = store[p.area];
+    if (p.op === 'set') {
+      const changes = {};
+      for (const [k, v] of Object.entries(p.values)) {
+        if (JSON.stringify(area[k]) === JSON.stringify(v)) continue;
+        changes[k] = k in area ? { oldValue: area[k], newValue: v } : { newValue: v };
+        area[k] = v;
+      }
+      return { changes };
+    }
+    if (p.op === 'get') return Object.assign({}, area);
+    if (p.op === 'clear') {
+      const changes = {};
+      for (const k of Object.keys(area)) { changes[k] = { oldValue: area[k] }; delete area[k]; }
+      return { changes };
+    }
+    return { changes: {} };
+  });
+  const scope = createNxrScope({ extId: 'pc@nxr.test', token: 't', manifest: {}, query: mock.query });
+  const global = [];
+  const localOnly = [];
+  scope.chrome.storage.onChanged.addListener((changes, area) => global.push({ changes, area }));
+  scope.chrome.storage.local.onChanged.addListener(changes => localOnly.push(changes));
+
+  await scope.chrome.storage.local.set({ theme: 'dark' });
+  await scope.chrome.storage.local.set({ theme: 'light' });
+  await scope.chrome.storage.local.set({ theme: 'light' });
+  await scope.chrome.storage.sync.set({ theme: 'sync-only' });
+  assert.equal(store.local.theme, 'light');
+  assert.equal(store.sync.theme, 'sync-only', 'sync y local no comparten claves');
+  assert.deepEqual(global[1].changes.theme, { oldValue: 'dark', newValue: 'light' });
+  assert.equal(global.length, 3, 'escribir el mismo valor no es un cambio');
+  assert.equal(localOnly.length, 2);
+  assert.equal(global[2].area, 'sync');
+
+  await scope.chrome.storage.sync.clear();
+  assert.deepEqual(global[3].changes.theme, { oldValue: 'sync-only' });
+  assert.equal(store.local.theme, 'light');
+
+  // Cambio hecho por el popup en la misma partición: lo recibe el content script.
+  scope.dispatchIncoming({ __nxrEnvelope: 1, storage: { area: 'local', changes: { enabled: { newValue: false } } } });
+  assert.deepEqual(global[4], { changes: { enabled: { newValue: false } }, area: 'local' });
+
+  const bytes = await scope.chrome.storage.local.getBytesInUse(null);
+  assert.equal(bytes, JSON.stringify('theme').length - 2 + JSON.stringify('light').length);
+  assert.ok(mock.calls.filter(c => c.kind === 'nxr_storage').every(c => c.payload.area === 'local' || c.payload.area === 'sync'));
+});
+
+test('popup panel scope exposes the active tab, tab messaging with replies, options page and window.close', async () => {
+  const activeTab = { id: 42, active: true, url: 'https://example.com/a', title: 'Ejemplo', windowId: 1 };
+  const mock = makeRecordingQuery(msg => {
+    if (msg.kind === 'nxr_tabs') return [activeTab];
+    if (msg.kind === 'nxr_tab_message') {
+      if (msg.payload.tabId !== 42) throw new Error('No tab with id: ' + msg.payload.tabId + '.');
+      return { response: { pong: msg.payload.message.ping } };
+    }
+    if (msg.kind === 'nxr_open') return { id: -1 };
+    return true;
+  });
+  const fakeWindow = { close() { throw new Error('el popup no se puede cerrar con la ventana nativa'); } };
+  globalThis.window = fakeWindow;
+  try {
+    const scope = createNxrScope({
+      extId: 'pc@nxr.test', token: 'panel-token', panel: true,
+      baseUrl: 'https://abc.nxr-ui.nexo.invalid/pc_nxr.test/', manifest: {}, query: mock.query
+    });
+    const { chrome } = scope;
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    assert.equal(tab.url, 'https://example.com/a');
+    const response = await chrome.tabs.sendMessage(tab.id, { ping: 3 });
+    assert.deepEqual(response, { pong: 3 });
+    await assert.rejects(() => chrome.tabs.sendMessage(7, { ping: 1 }), /No tab with id/);
+    const viaCallback = await new Promise(resolve => chrome.tabs.sendMessage(42, { ping: 9 }, resolve));
+    assert.deepEqual(viaCallback, { pong: 9 });
+    assert.equal((await chrome.tabs.get(42)).title, 'Ejemplo');
+    assert.equal(await chrome.tabs.getCurrent(), undefined);
+
+    await chrome.tabs.create({ url: 'https://example.org/' });
+    await chrome.runtime.openOptionsPage();
+    fakeWindow.close();
+    await tick();
+    const kinds = mock.calls.map(c => c.kind);
+    assert.ok(kinds.includes('nxr_open'));
+    assert.ok(kinds.includes('nxr_close'), 'window.close() cierra la hoja de Nexo');
+    const open = mock.calls.filter(c => c.kind === 'nxr_open').map(c => c.payload);
+    assert.equal(open[0].url, 'https://example.org/');
+    assert.equal(open[1].options, true);
+    assert.equal(chrome.runtime.getURL('popup.html'), 'https://abc.nxr-ui.nexo.invalid/pc_nxr.test/popup.html');
+  } finally {
+    delete globalThis.window;
+  }
+});
+
+test('content scripts keep tabs out of reach (as in Chrome) and resolve getURL to web-accessible resources', async () => {
+  const mock = makeRecordingQuery(() => true);
+  const { chrome } = createNxrScope({
+    extId: 'pc@nxr.test', token: 't', baseUrl: 'https://f00.nxr-war.nexo.invalid/pc_nxr.test/', manifest: {}, query: mock.query
+  });
+  await assert.rejects(() => chrome.tabs.query({}), /no soportada/i);
+  assert.equal(chrome.runtime.getURL('/img/logo.png'), 'https://f00.nxr-war.nexo.invalid/pc_nxr.test/img/logo.png');
+  assert.ok(!mock.calls.some(c => c.kind === 'nxr_tabs'));
+});

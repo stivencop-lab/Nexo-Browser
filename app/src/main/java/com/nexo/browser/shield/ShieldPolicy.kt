@@ -206,6 +206,23 @@ internal object ShieldPolicy {
 
     fun siteOfHost(host: String?): String = UrlParts.siteOf(host.orEmpty())
 
+    /**
+     * ¿Es de primera parte la cookie de [url]? Con Cefrium 0.23.0 el motor da el
+     * sitio contra el que se juzga ([firstPartyUrl], el site-for-cookies de Chromium):
+     * vacío significa que un marco intermedio es de otro sitio, es decir, tercera
+     * parte. Si el motor no lo da (`null`), se usa el host de la pestaña
+     * ([fallbackTopHost]) como antes; sin ninguno de los dos, se admite.
+     */
+    fun isFirstPartyCookie(url: String?, firstPartyUrl: String?, fallbackTopHost: String?): Boolean {
+        val host = url?.let(UrlParts::host)?.takeIf(String::isNotBlank) ?: return false
+        val top = when {
+            firstPartyUrl == null -> fallbackTopHost?.takeIf(String::isNotBlank) ?: return true
+            firstPartyUrl.isEmpty() -> return false
+            else -> UrlParts.host(firstPartyUrl)?.takeIf(String::isNotBlank) ?: return false
+        }
+        return UrlParts.siteOf(top) == UrlParts.siteOf(host)
+    }
+
     /** Desenvuelve redirecciones de rastreo conocidas (`l.facebook.com`, `out.reddit.com`...) si el destino es HTTP(S). */
     fun unwrapBounceRedirect(url: String): String? {
         if (!url.startsWith("http://", ignoreCase = true) && !url.startsWith("https://", ignoreCase = true)) return null

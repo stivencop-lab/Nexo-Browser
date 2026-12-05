@@ -40,15 +40,16 @@ import java.io.File
 
 /**
  * Visor aislado Nexo UI 5.0 para abrir la interfaz HTML real (`action.default_popup` u `options_page`)
- * de cualquier extensión instalada en NXR sobre las APIs públicas de Cefrium 0.22.0
+ * de cualquier extensión instalada en NXR sobre las APIs públicas de Cefrium 0.23.0
  * (`CefriumProfile.registerContentServer` + `CefriumBrowser.createWithSurface`).
  *
  * Seguridad:
  * - Un origen sintético por extensión en el perfil independiente `nexo_nxr_ext_ui`.
  * - Sirve exclusivamente archivos extraídos dentro de `files/` validando ruta canónica (anti Zip Slip).
  * - Los enlaces web externos se abren en una pestaña normal de Nexo, nunca dentro del panel.
- * - Expone `chrome`/`browser` acotado a un token efímero de sesión de panel (almacenamiento aislado y
- *   envío de mensajes a la pestaña activa).
+ * - Expone `chrome`/`browser` acotado a un token efímero de sesión de panel (almacenamiento aislado,
+ *   `tabs.query`/`tabs.sendMessage` con respuesta sobre la pestaña activa, mensajes de sus content
+ *   scripts, `openOptionsPage` y `window.close()` como en un popup de Chrome).
  */
 object NxrExtensionPanel {
     private const val PROFILE_NAME = "nexo_nxr_ext_ui"
@@ -98,9 +99,28 @@ object NxrExtensionPanel {
         val baseUrl = "$panelOrigin/$safeId/"
         val startUrl = baseUrl + cleanPage
         val panelToken = NxrRuntime.issuePanelToken(safeId)
-        val bootScript = NxrRuntime.buildExtensionUiBootScript(activity, safeId, panelToken, baseUrl)
+        val incomingNonce = CrxPackage.sha256Hex(panelToken.toByteArray()).take(24)
+        val bootScript = NxrRuntime.buildExtensionUiBootScript(activity, safeId, panelToken, baseUrl, incomingNonce)
 
         val dialog = Dialog(activity)
+        val ui = object : NxrRuntime.PanelUi {
+            override fun close() {
+                if (dialog.isShowing) runCatching { dialog.dismiss() }
+            }
+
+            override fun openOptions(): Boolean {
+                val options = NxrPackageInstaller.readManifest(rootDir, safeId)?.optionsPage ?: return false
+                return openPage(options)
+            }
+
+            override fun openPage(path: String): Boolean {
+                val clean = ExtensionManifest.normalizePath(path) ?: return false
+                val file = File(NxrPackageInstaller.filesDir(rootDir, safeId), clean)
+                if (!file.isFile || !file.canonicalPath.startsWith(canonicalBase)) return false
+                android.os.Handler(android.os.Looper.getMainLooper()).post { if (!web.isClosed) web.loadUrl(baseUrl + clean) }
+                return true
+            }
+        }
         web.setBackgroundColor(sheetBg)
         web.setDarkMode(ThemeManager.isDark(activity))
         val adaptation = viewportScript ?: runCatching {
@@ -121,17 +141,24 @@ object NxrExtensionPanel {
                     callback: CefriumBrowser.QueryCallback
                 ): Boolean {
                     if (!isMainFrame) return false
+                    fun envelope(callId: Int, reply: NxrRuntime.MessageReply): String {
+                        val answer = JSONObject().put("id", callId)
+                        if (reply.error != null) answer.put("error", reply.error)
+                        else answer.put("result", reply.result ?: JSONObject.NULL)
+                        return JSONObject().put("reply", answer.toString()).toString()
+                    }
                     val replyJson = runCatching {
                         val outer = JSONObject(request)
                         val inner = JSONObject(outer.optString("m"))
                         val callId = inner.optInt("id", 0)
                         val kind = inner.optString("kind")
                         val payload = inner.optJSONObject("payload")
-                        val reply = NxrRuntime.onPanelMessage(safeId, panelToken, kind, payload)
-                        val answer = JSONObject().put("id", callId)
-                        if (reply.error != null) answer.put("error", reply.error)
-                        else answer.put("result", reply.result ?: JSONObject.NULL)
-                        JSONObject().put("reply", answer.toString()).toString()
+                        val reply = NxrRuntime.onPanelMessage(safeId, panelToken, kind, payload, ui = ui) { later ->
+                            // Respuesta de la pestaña (tabs.sendMessage): llega después, en el hilo principal.
+                            runCatching { callback.success(envelope(callId, later)) }
+                        }
+                        if (reply === NxrRuntime.PENDING) return true
+                        envelope(callId, reply)
                     }.getOrElse {
                         JSONObject().put("reply", JSONObject().put("error", "Mensaje no válido").toString()).toString()
                     }
@@ -151,7 +178,17 @@ object NxrExtensionPanel {
                 return true
             }
         })
+        NxrRuntime.registerPanelReceiver(
+            safeId,
+            NxrRuntime.PanelReceiver(panelToken, incomingNonce) { script ->
+                if (!web.isClosed) runCatching { web.evaluateJavaScript(script) }
+            }
+        )
         web.setChromeClient(object : CefriumChromeClient {
+            override fun onCloseWindow(browser: CefriumBrowser, popup: CefriumBrowser) {
+                if (browser === web) ui.close()
+            }
+
             override fun onCreateWindow(browser: CefriumBrowser, popup: CefriumBrowser, url: String?, userGesture: Boolean): Boolean {
                 runCatching { popup.close() }
                 if (userGesture && url != null && UrlSafety.isWebUrl(url)) {
@@ -211,6 +248,7 @@ object NxrExtensionPanel {
             setCanceledOnTouchOutside(true)
             setContentView(sheet)
             setOnDismissListener {
+                NxrRuntime.unregisterPanelReceiver(safeId, panelToken)
                 NxrRuntime.revokePanelToken(panelToken)
                 runCatching { web.stopLoading(); web.close() }
                 if (currentDialog === this) currentDialog = null
@@ -263,22 +301,7 @@ object NxrExtensionPanel {
                 return notFound()
             }
             val bytes = runCatching { target.readBytes() }.getOrNull() ?: return notFound()
-            val mime = when (relPath.substringAfterLast('.').lowercase()) {
-                "html", "htm" -> "text/html"
-                "js", "mjs" -> "application/javascript"
-                "css" -> "text/css"
-                "json" -> "application/json"
-                "png" -> "image/png"
-                "jpg", "jpeg" -> "image/jpeg"
-                "webp" -> "image/webp"
-                "gif" -> "image/gif"
-                "svg" -> "image/svg+xml"
-                "ico" -> "image/x-icon"
-                "woff2" -> "font/woff2"
-                "woff" -> "font/woff"
-                "ttf" -> "font/ttf"
-                else -> "application/octet-stream"
-            }
+            val mime = NxrWebResources.mimeFor(relPath)
             return CefriumContentResponse(mime, ByteArrayInputStream(bytes))
                 .setCharset("utf-8")
                 .setContentLength(bytes.size.toLong())

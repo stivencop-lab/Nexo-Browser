@@ -18,7 +18,7 @@ import com.cefrium.CefriumBrowser
  *
  * Desde Cefrium 0.22.0 el foco entre `EditText` nativos y el navegador lo
  * gestiona `CefriumSurfaceContainer`, y PiP gestiona `onPause()` nativamente.
- * Si el watchdog nunca se dispara en hardware real con 0.22.0 (ver
+ * Si el watchdog nunca se dispara en hardware real con 0.22.0 o posterior (ver
  * `EngineDiagnostics` → `watchdog=0`), esta clase podrá retirarse por completo.
  */
 internal class CefResumeBridge(

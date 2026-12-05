@@ -555,7 +555,9 @@ object TabManager {
         tab.session?.let { SitePermissionPrompts.cancelFor(it) }
         tab.lastUsed = System.currentTimeMillis()
 
-        if(tab.networkProfile == null && tab.burnerId == null) Engines.current.speculativeConnect(requireContext(),target)
+        if (tab.networkProfile == null && tab.burnerId == null) {
+            Engines.current.speculativeConnect(requireContext(), target, tab.isPrivate)
+        }
         // An explicit navigation must never restore an older history entry first.
         tab.sessionState = null
         val session = tab.session

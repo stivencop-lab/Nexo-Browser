@@ -1,6 +1,6 @@
 # Nexo Extension Hub
 
-> Guía para Nexo Browser, NXR y Cefrium **0.22.0** (Chromium 158).
+> Guía para Nexo Browser, NXR y Cefrium **0.23.0** (Chromium 158).
 
 ## Instalar y revisar un complemento
 
@@ -21,7 +21,7 @@ El Hub separa la resolución de enlaces, las descargas, la inspección de paquet
 | **Resolutor de tiendas y URLs** | `extensions/hub/ExtensionStoreResolver.kt` | Detecta fichas oficiales de Chrome Web Store (`chromewebstore.google.com/detail/...`, `chrome.google.com/webstore/detail/...`), Microsoft Edge Add-ons (`microsoftedge.microsoft.com/addons/detail/...`), IDs de 32 caracteres `[a-p]`, búsquedas y URLs HTTPS directas (`.crx`/`.zip`/`.xpi`). |
 | **Cliente de red aislado** | `extensions/hub/ExtensionStoreClient.kt` | Descarga metadatos y paquetes sin cookies ni sesiones del navegador, con validación manual de cada redirección (máx. 5 saltos), listas blancas de hosts, límite de descarga de `256 MiB` y verificación SHA-256 + CRX + versión. |
 | **Verificador CRX2/CRX3** | `extensions/CrxPackage.kt` y `extensions/Crx3Parser.kt` | Lee la cabecera, verifica las firmas RSA/ECDSA de CRX3 en una pasada sobre el ZIP, comprueba el identificador de la extensión y calcula `publicKeySha256` para las actualizaciones. Conserva la verificación CRX2. |
-| **Matriz de compatibilidad** | `extensions/ExtensionCompatibility.kt` | Evalúa el manifiesto contra la matriz auditable de **20 APIs WebExtension** sobre Cefrium `0.22.0`, emite `InstallVerdict` y define los 4 estados reales del ciclo de vida. |
+| **Matriz de compatibilidad** | `extensions/ExtensionCompatibility.kt` | Evalúa el manifiesto contra la matriz auditable de **20 APIs WebExtension** sobre Cefrium `0.23.0`, emite `InstallVerdict` y define los 4 estados reales del ciclo de vida. |
 | **Instalador transaccional** | `extensions/nxr/NxrPackageInstaller.kt` | Inspecciona permisos/riesgos, defiende contra *Zip Slip*, duplicados y bombas ZIP, exige continuidad de clave (`publicKeySha256`) en actualizaciones, instala atómicamente con *rollback* y aplica **estado seguro por defecto (`enabled = false`)** para paquetes riesgosos/parciales/no verificados. |
 | **Gestor de actualizaciones** | `extensions/hub/ExtensionUpdateManager.kt` | Consulta nuevas versiones en CWS/Edge, calcula `PermissionDiff` (permisos y hosts añadidos/eliminados) y exige consentimiento explícito del usuario antes de aplicar cualquier ampliación de privilegios. |
 | **Gestión de extensiones** | `extensions/hub/ExtensionHubSheets.kt` y `ExtensionsActivity.kt` | Ficha previa a la instalación, progreso real, aviso honesto de compatibilidad, control por sitio, diagnóstico y actualización individual o masiva. |
@@ -73,30 +73,36 @@ La ficha muestra el estado del complemento.
 
 ---
 
-## 5. Matriz honesta de compatibilidad (20 APIs WebExtension sobre Cefrium 0.22.0)
+## 5. Matriz honesta de compatibilidad (20 APIs WebExtension sobre Cefrium 0.23.0)
 
-| # | API / Capacidad | Estado en NXR | Alcance real y limitación en Cefrium 0.22.0 |
+| # | API / Capacidad | Estado en NXR | Alcance real y limitación en Cefrium 0.23.0 |
 | --- | --- | --- | --- |
-| 1 | `storage` | **Soportada** | `chrome.storage.local` aislado por extensión y origen (4 MiB por extensión). La sincronización entre contextos sigue pendiente. |
+| 1 | `storage` | **Soportada** | `chrome.storage.local`, `sync` y `session` como áreas separadas, aisladas por extensión y origen (4 MiB por extensión). `storage.onChanged` (y `storage.local.onChanged`) informa `oldValue`/`newValue` reales y llega entre el popup y los content scripts de la pestaña activa. |
 | 2 | `i18n` | **Soportada** | `chrome.i18n.getMessage` y `getUILanguage` usando `_locales` del paquete. |
 | 3 | `host_permissions` | **Soportada** | Validación `MatchPattern`, revocación por sitio y bloqueo en pestañas privadas por defecto. |
-| 4 | `runtime` | **Limitada** | `id`, `getManifest()`, `getURL()`, `onMessage`/`sendMessage` locales; sin *service worker* persistente. |
-| 5 | `content_scripts` | **Limitada** | Inyección JS/CSS en `document_start`/`end`/`idle`; Cefrium 0.22.0 **no expone mundos V8 aislados** (el cierre NXR aísla tokens, pero comparte DOM/globales con la página). |
+| 4 | `runtime` | **Limitada** | `id`, `getManifest()`, `getURL()`, `onMessage` con `sendResponse`, `return true` y promesas; `sendMessage` entre los content scripts y el popup abierto, con respuesta; `openOptionsPage()`. Sin *service worker* persistente: un `sendMessage` sin receptor falla como en Chrome («Receiving end does not exist»). |
+| 5 | `content_scripts` | **Limitada** | Inyección JS/CSS en `document_start`/`end`/`idle` en el mundo de la página (el cierre NXR aísla tokens, pero comparte DOM/globales con ella). Cefrium 0.23.0 ya ofrece mundos aislados para scripts de `document_start` (`addDocumentStartJavaScript(script, reglas, mundo)`); NXR todavía no los usa porque inyecta por etapas con permisos por documento (ver `docs/CEFRIUM-0.23-MIGRACION.md`). |
 | 6 | `action` | **Limitada** | Acción desde la ficha y popup HTML en un panel Cefrium adaptado al ancho, con puente NXR limitado. |
 | 7 | `options_ui` | **Limitada** | Ajustes de permisos y página HTML de opciones en un panel Cefrium con origen por extensión. |
-| 8 | `web_accessible_resources` | **Limitada** | Recursos validados contra *Zip Slip*; no se montan como `chrome-extension://` en el renderer. |
+| 8 | `web_accessible_resources` | **Limitada** | `chrome.runtime.getURL()` en un content script apunta a un origen HTTPS propio de la extensión (`https://<hash>.nxr-war.nexo.invalid/<id>/…`), y las URL `chrome-extension://__MSG_@@extension_id__/` de su CSS se reescriben a él. Solo se sirven las rutas declaradas, a las páginas de sus `matches` donde la extensión está autorizada. |
 | 9 | `activeTab` | **Limitada** | Acceso manual sobre la pestaña activa tras gesto explícito desde la hoja NXR. |
 | 10 | `clipboardWrite` | **Limitada** | Solo vía API web estándar tras gesto directo del usuario. |
-| 11 | `tabs` | **No soportada** | Cefrium 0.22.0 no expone `chrome.tabs` a terceros; el shim registra el límite en diagnóstico. |
+| 11 | `tabs` | **Limitada** | En el popup y las opciones: `tabs.query`, `get`, `sendMessage` con respuesta, `create`, `update` y `reload` sobre la pestaña activa (URL y título solo con permiso de sitio, `activeTab` o `tabs`). Los eventos de pestañas no se disparan y los content scripts no tienen `chrome.tabs`, igual que en Chrome. |
 | 12 | `scripting` | **No soportada** | Sin inyección dinámica `chrome.scripting` (solo `content_scripts` declarados). |
 | 13 | `alarms` | **No soportada** | Sin planificador persistente en segundo plano fuera del documento. |
-| 14 | `contextMenus` | **No soportada** | Menús contextuales de terceros no expuestos en Cefrium 0.22.0. |
+| 14 | `contextMenus` | **No soportada** | Menús contextuales de terceros no expuestos en NXR. |
 | 15 | `notifications` | **No soportada** | `chrome.notifications` no expuesto a extensiones de terceros. |
-| 16 | `declarativeNetRequest` | **Limitada** | PhantomShield admite reglas estáticas de bloqueo y excepción para subrecursos. Las reglas dinámicas, las redirecciones y las modificaciones de cabeceras quedan pendientes (requieren ampliación en `CefriumResourceInterceptor`). |
+| 16 | `declarativeNetRequest` | **Limitada** | PhantomShield ejecuta las reglas estáticas: `block`/`allow` por dominio en subrecursos y, con `CefriumResourceInterceptor.onBeforeSendRequest` (Cefrium 0.23.0), `upgradeScheme`, `redirect` (`url`, `transform` con `queryTransform`, y `extensionPath` solo para subrecursos) y `modifyHeaders` de cabeceras de **petición** (`set`/`remove`). Como en Chrome, `redirect` y `modifyHeaders` exigen permiso de host sobre la petición y su iniciador, y un `allow` de prioridad igual o mayor los anula. Fuera de alcance: reglas dinámicas o de sesión, `regexFilter`/`regexSubstitution`, `allowAllRequests`, `append` y cabeceras de respuesta. Nunca se tocan `Host`, `Content-Length`, `Connection`, `Proxy-*` ni `Sec-*`. |
 | 17 | `webNavigation` | **No soportada** | Eventos `chrome.webNavigation` no expuestos a terceros. |
 | 18 | `cookies` | **No soportada** | `chrome.cookies` bloqueado para terceros por aislamiento. |
 | 19 | `webRequest` | **No soportada** | Interceptación de red `webRequest` no disponible para terceros en API pública de Cefrium. |
-| 20 | `background.service_worker` | **No soportada** | *Service workers* MV3 persistentes, `debugger`, `proxy` y `nativeMessaging` no existen en la API pública de Cefrium 0.22.0. |
+| 20 | `background.service_worker` | **No soportada** | *Service workers* MV3 persistentes, `debugger`, `proxy` y `nativeMessaging` no existen en la API pública de Cefrium 0.23.0. |
+
+### Código de escritorio que no se rompe
+
+El shim NXR define todos los espacios `chrome.*` habituales (`tabs`, `windows`, `alarms`, `contextMenus`/`menus`, `commands`, `notifications`, `cookies`, `webNavigation`, `webRequest`, `declarativeNetRequest`, `scripting`, `downloads`, `sidePanel`, `offscreen`, `management`, `idle`, `history`, `bookmarks`…). Lo que Cefrium no ofrece responde como Chrome cuando una llamada falla: `runtime.lastError` en el callback o promesa rechazada. Sus eventos aceptan oyentes y nunca se disparan. Así, `chrome.tabs.onUpdated.addListener(...)` ya no lanza un `TypeError` que detenga el resto del script. Cada API ausente se anota una sola vez en el diagnóstico de la extensión.
+
+En el popup, `window.close()` cierra la hoja de Nexo y `tabs.create` con una página propia (`options.html`) la abre en la misma hoja.
 
 ### Veredictos mostrados al usuario (`ExtensionCompatibility.InstallVerdict`)
 - **Compatible (`FULL`):** `content_scripts` ejecutables y permisos totalmente cubiertos.

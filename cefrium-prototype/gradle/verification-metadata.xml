@@ -8,45 +8,45 @@
       </trusted-artifacts>
    </configuration>
    <components>
-      <component group="com.cefrium" name="cefrium-gradle-plugin" version="0.22.0">
+      <component group="com.cefrium" name="cefrium-gradle-plugin" version="0.23.0">
          <!-- The Android plugin classpath can identify the resolved JAR as an AAR. -->
-         <artifact name="cefrium-gradle-plugin-0.22.0.aar">
-            <sha256 value="8249f1d2fa6005a9d36f043331685f839c66c5d3383c59fa68169cab45d5fab3"/>
+         <artifact name="cefrium-gradle-plugin-0.23.0.aar">
+            <sha256 value="d0fbb9a36bffa303b9a3785002535a2dc47fecd12f3482ad0f9e1e7d6c94d6b2"/>
          </artifact>
-         <artifact name="cefrium-gradle-plugin-0.22.0.jar">
-            <sha256 value="8249f1d2fa6005a9d36f043331685f839c66c5d3383c59fa68169cab45d5fab3"/>
+         <artifact name="cefrium-gradle-plugin-0.23.0.jar">
+            <sha256 value="d0fbb9a36bffa303b9a3785002535a2dc47fecd12f3482ad0f9e1e7d6c94d6b2"/>
          </artifact>
-         <artifact name="cefrium-gradle-plugin-0.22.0.pom">
-            <sha256 value="e73349baa27ab3781edda716bbec0d1191d9a5b9220716037b3490f1f361ae22"/>
-         </artifact>
-      </component>
-      <component group="com.cefrium" name="cefrium-native-codecs-arm64-v8a" version="0.22.0">
-         <artifact name="cefrium-native-codecs-arm64-v8a-0.22.0.aar">
-            <sha256 value="82bebc755c5d6dbaed0448fc8a3bf14a71509154dde5969e4086099820840e86"/>
-         </artifact>
-         <artifact name="cefrium-native-codecs-arm64-v8a-0.22.0.pom">
-            <sha256 value="93cbb953cfa8e5d917e16311e993db40e982c1a3bcd1211d030b5515e78a0c8f"/>
+         <artifact name="cefrium-gradle-plugin-0.23.0.pom">
+            <sha256 value="664b3eadf0d76d70f8263b89e6762f43175706acdc7120e040a515e7fcc4f370"/>
          </artifact>
       </component>
-      <component group="com.cefrium" name="cefrium-native-codecs-armeabi-v7a" version="0.22.0">
-         <artifact name="cefrium-native-codecs-armeabi-v7a-0.22.0.aar">
-            <sha256 value="9d337a1fedc57870df23010f763037a925315954dfb92a7ac6f547c9b491f677"/>
+      <component group="com.cefrium" name="cefrium-native-codecs-arm64-v8a" version="0.23.0">
+         <artifact name="cefrium-native-codecs-arm64-v8a-0.23.0.aar">
+            <sha256 value="2fc2e3315bd2cd5b8c939c85e06af466b7e52ae8094b5023af83203ada35c01f"/>
          </artifact>
-         <artifact name="cefrium-native-codecs-armeabi-v7a-0.22.0.pom">
-            <sha256 value="95fe211ecbd59fb5b504aecdb73fe1e3d5cd3fd9dfaffad542e5b2b7f1a0b602"/>
-         </artifact>
-      </component>
-      <component group="com.cefrium" name="cefrium-sdk-core" version="0.22.0">
-         <artifact name="cefrium-sdk-core-0.22.0.aar">
-            <sha256 value="3e3b27d404f604204048bb38b3d340d414d538a3688009ed9386e1ef276cb5e0"/>
-         </artifact>
-         <artifact name="cefrium-sdk-core-0.22.0.pom">
-            <sha256 value="a7279bd712de6cc3a33d46cba397d27e10c2b70f5ee57e01a302dc37c41aa412"/>
+         <artifact name="cefrium-native-codecs-arm64-v8a-0.23.0.pom">
+            <sha256 value="2573e3f67fb3c00fa5a89a75f63714586cb6c55f9d22865243a864dfda710e00"/>
          </artifact>
       </component>
-      <component group="com.cefrium" name="com.cefrium.gradle.plugin" version="0.22.0">
-         <artifact name="com.cefrium.gradle.plugin-0.22.0.pom">
-            <sha256 value="575c5bdcba5cc0c840b437a50d62e9dcbdf2642ad31be2b903b5f1fcc6145510"/>
+      <component group="com.cefrium" name="cefrium-native-codecs-armeabi-v7a" version="0.23.0">
+         <artifact name="cefrium-native-codecs-armeabi-v7a-0.23.0.aar">
+            <sha256 value="b70e461060a58d34428af6b9354bb15e17a741ac0b201d2d6821e005b9dff56e"/>
+         </artifact>
+         <artifact name="cefrium-native-codecs-armeabi-v7a-0.23.0.pom">
+            <sha256 value="e1dc5d5b8fd0a1945b384c795f795b17c8cec52b3c8e5e1b3467462b9a5701ef"/>
+         </artifact>
+      </component>
+      <component group="com.cefrium" name="cefrium-sdk-core" version="0.23.0">
+         <artifact name="cefrium-sdk-core-0.23.0.aar">
+            <sha256 value="c2fd43693e91f18c6a58acfffb78c76c3e14ce0ba6aac86f5fe849bbad7cac7d"/>
+         </artifact>
+         <artifact name="cefrium-sdk-core-0.23.0.pom">
+            <sha256 value="399f9f84163399914b78362d2d463e8aff624a5db2a36b460ea3907b5462aca0"/>
+         </artifact>
+      </component>
+      <component group="com.cefrium" name="com.cefrium.gradle.plugin" version="0.23.0">
+         <artifact name="com.cefrium.gradle.plugin-0.23.0.pom">
+            <sha256 value="1a616568c5a0820fa02034b2b7e50b947244282e7cf03315a623092617ee3caf"/>
          </artifact>
       </component>
    </components>
