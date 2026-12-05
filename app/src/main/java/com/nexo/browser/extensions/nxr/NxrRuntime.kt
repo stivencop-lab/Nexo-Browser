@@ -85,6 +85,48 @@ object NxrRuntime {
     private val injectedStages = ConcurrentHashMap<Int, Pair<Long, MutableSet<String>>>()
     private val rateWindows = ConcurrentHashMap<Pair<Int, String>, RateWindow>()
     private val documentStages = ConcurrentHashMap<Int, Pair<Long, Boolean>>()
+
+    /** Respuesta pendiente de `tabs.sendMessage` (popup → página) o `runtime.sendMessage` (página → popup). */
+    private class PendingReply(
+        val extId: String,
+        /** Quién debe responder: `tab:<sessionKey>` o `panel:<extId>`. */
+        val responder: String,
+        var remaining: Int,
+        val done: (MessageReply) -> Unit
+    ) {
+        val settled = java.util.concurrent.atomic.AtomicBoolean(false)
+        var sawListener = false
+        var timeout: Runnable? = null
+    }
+    private val pendingReplies = ConcurrentHashMap<String, PendingReply>()
+
+    /** Hoja abierta de una extensión: entrega mensajes de sus content scripts a su `runtime.onMessage`. */
+    internal class PanelReceiver(val panelToken: String, val nonce: String, val evaluate: (String) -> Unit)
+    private val panelReceivers = ConcurrentHashMap<String, PanelReceiver>()
+
+    /** Acciones de la hoja que solo la hoja sabe hacer (cerrar, cambiar de página). */
+    interface PanelUi {
+        fun close()
+        fun openOptions(): Boolean
+        fun openPage(path: String): Boolean
+    }
+
+    /** Planificador de las respuestas diferidas (hilo principal; inmediato en las pruebas JVM). */
+    internal interface ReplyScheduler {
+        fun post(task: Runnable)
+        fun postDelayed(task: Runnable, delayMs: Long)
+        fun cancel(task: Runnable)
+    }
+    @Volatile internal var replyScheduler: ReplyScheduler = object : ReplyScheduler {
+        override fun post(task: Runnable) { main.post(task) }
+        override fun postDelayed(task: Runnable, delayMs: Long) { main.postDelayed(task, delayMs) }
+        override fun cancel(task: Runnable) { main.removeCallbacks(task) }
+    }
+
+    /** Respuesta que llegará más tarde por el `done` de la consulta. */
+    internal val PENDING = MessageReply(result = "__nxr_pending__")
+    internal const val NO_RECEIVER = "Could not establish connection. Receiving end does not exist."
+    private const val REPLY_TIMEOUT_MS = 120_000L
     private val injectionIo = java.util.concurrent.Executors.newSingleThreadExecutor { task ->
         Thread(task, "NexoExtensionScripts").apply { isDaemon = true }
     }
@@ -349,6 +391,10 @@ object NxrRuntime {
     }
 
     internal fun clearSessionGrants(sessionKey: Int) {
+        // Las respuestas que debía dar el documento anterior ya no llegarán.
+        pendingReplies.entries.filter { it.value.responder == "tab:$sessionKey" }.forEach { (id, pending) ->
+            settleReply(id, pending, MessageReply(error = NO_RECEIVER))
+        }
         grants.entries.removeIf { it.value.sessionKey == sessionKey }
         actionNonces.keys.removeIf { it.first == sessionKey }
         injectedStages.remove(sessionKey)
@@ -477,6 +523,7 @@ object NxrRuntime {
                         .put("description", ext.description)
                         .put("permissions", JSONArray(manifest.permissions))
                         .put("host_permissions", JSONArray(manifest.hostPermissions))
+                        .put("rulesets", JSONArray(manifest.dnrRulesets.filter { it.enabled }.map { it.id }))
                     manifest.contentScripts.forEachIndexed { index, script ->
                         if (script.runAt != stage || !script.matcher.matches(url)) return@forEachIndexed
                         if (budget <= 0 || session.documentGeneration() != generation) return@forEachIndexed
@@ -495,8 +542,9 @@ object NxrRuntime {
                             sources[path] = text
                         }
                         if (sources.isEmpty()) return@forEachIndexed
+                        val resourceBase = NxrWebResources.baseUrl(ext.id)
                         val css = cssPaths.mapNotNull { path ->
-                            sources[path]?.let { buildCssInjectionScript(ext.id, path, it) }
+                            sources[path]?.let { buildCssInjectionScript(ext.id, path, NxrWebResources.rewriteCss(it, ext.id, resourceBase)) }
                         }
                         val js = jsPaths.mapNotNull { path -> sources[path]?.let { path to it } }
                         val grant = if (js.isNotEmpty()) issueGrant(sessionKey, ext.id, url, generation, session.isPrivate, hasStorage) else null
@@ -504,7 +552,7 @@ object NxrRuntime {
                             val nonce = actionNonces.compute(sessionKey to ext.id) { _, previous ->
                                 previous?.takeIf { it.first == generation } ?: (generation to nextSecretHex(16))
                             }!!.second
-                            buildJsBundleScript(shim, ext.id, it.token, nonce, manifestSummary, localeMap, js)
+                            buildJsBundleScript(shim, ext.id, it.token, nonce, manifestSummary, localeMap, js, resourceBase)
                         }
                         main.post {
                             if (session.documentGeneration() != generation || session.currentLocationUrl() != url ||
@@ -519,6 +567,9 @@ object NxrRuntime {
                             val runJs = bundle != null && markStageInjected(sessionKey, generation, "$marker:js")
                             if (!runJs && grant != null) grants.remove(grant.token)
                             val payloads = if (runJs) styles + requireNotNull(bundle) else styles
+                            if (payloads.isNotEmpty() && manifest.webAccessibleResources.isNotEmpty()) {
+                                NxrWebResources.ensureServed(session.profile, dir, ext.id, session.isPrivate)
+                            }
                             for (payload in payloads) {
                                 session.evaluateInMainFrame("if (location.href === new URL($expectedUrl).href) {\n$payload\n}") {}
                             }
@@ -569,7 +620,8 @@ object NxrRuntime {
         actionNonce: String,
         manifestSummary: JSONObject,
         localeMap: JSONObject,
-        scripts: List<Pair<String, String>>
+        scripts: List<Pair<String, String>>,
+        resourceBase: String? = null
     ): String {
         val sb = StringBuilder()
         sb.append("(function(){\n")
@@ -578,7 +630,8 @@ object NxrRuntime {
         sb.append("return createNxrScope({")
             .append("extId:").append(JSONObject.quote(extId))
             .append(",token:").append(JSONObject.quote(token))
-            .append(",manifest:").append(manifestSummary.toString())
+        if (resourceBase != null) sb.append(",baseUrl:").append(JSONObject.quote(resourceBase))
+        sb.append(",manifest:").append(manifestSummary.toString())
             .append(",messages:").append(localeMap.toString())
             .append("});\n})();\n")
         // Canal de acciones independiente del token de capacidad (cero propiedades en window).
@@ -645,9 +698,12 @@ object NxrRuntime {
     }
 
     /**
-     * Valida y ejecuta un mensaje `nxr_storage`, `nxr_message` o `nxr_error`.
+     * Valida y ejecuta un mensaje `nxr_storage`, `nxr_message`, `nxr_reply` o `nxr_error`.
      * Requiere marco principal, token de capacidad efímero válido para `(sessionKey, extId, originHost, docGen)`,
      * límite de tamaño y tasa, autorización vigente de origen y permiso `"storage"` cuando aplica.
+     *
+     * Con [done], un `runtime.sendMessage` con la hoja de la extensión abierta devuelve [PENDING]
+     * y la respuesta de la hoja llega después por [done].
      */
     fun onPageMessage(
         sessionKey: Int,
@@ -656,7 +712,8 @@ object NxrRuntime {
         origin: String,
         isMainFrame: Boolean,
         kind: String,
-        payload: JSONObject?
+        payload: JSONObject?,
+        done: ((MessageReply) -> Unit)? = null
     ): MessageReply {
         if (!isMainFrame || payload == null) return MessageReply(error = "Contexto no autorizado.")
         if (payload.toString().toByteArray(Charsets.UTF_8).size > MAX_PAYLOAD_BYTES) {
@@ -697,22 +754,159 @@ object NxrRuntime {
                     recordError(extId, "storage.local", "Permiso 'storage' no declarado en manifest.json.")
                     return MessageReply(error = "La extensión no declara el permiso 'storage'.")
                 }
-                handleStorage(extId, grant.originHost, payload)
+                val reply = handleStorage(extId, grant.originHost, payload)
+                notifyPanelStorage(extId, grant.originHost, payload, reply)
+                reply
             }
             "nxr_error" -> {
                 recordError(extId, payload.optString("source", "script"), payload.optString("message", "Error"))
                 MessageReply(result = true)
             }
+            "nxr_reply" -> completeReply(payload, responder = "tab:$sessionKey", extId = extId)
             "nxr_message" -> {
-                // Mensajes de content script sin service worker: registrar de forma transparente.
                 val msg = payload.opt("message")
-                val type = (msg as? JSONObject)?.optString("type").orEmpty()
-                if (type.isNotEmpty()) {
-                    recordError(extId, "runtime.sendMessage", "Mensaje «$type» recibido (sin service worker de fondo en Cefrium).")
+                // La hoja abierta de la extensión (popup/opciones) es el único receptor posible.
+                val receiver = panelReceivers[extId]
+                if (receiver != null && done != null && payload.optString("port").isEmpty()) {
+                    val sender = JSONObject().put("id", extId).put("frameId", 0)
+                        .put("url", origin).put("origin", originOf(origin))
+                    tabInfoForSession(sessionKey)?.let { sender.put("tab", it) }
+                    val replyId = registerReply(extId, "panel:$extId", receivers = 1, done = done)
+                    val envelope = JSONObject().put("__nxrEnvelope", 1).put("message", msg ?: JSONObject.NULL)
+                        .put("replyId", replyId).put("sender", sender)
+                    receiver.evaluate(panelDispatchScript(receiver.nonce, envelope))
+                    return PENDING
                 }
-                MessageReply(result = JSONObject().put("ok", true).put("nxr", true))
+                // Sin service worker de fondo: como Chrome sin receptor (y queda en el diagnóstico).
+                val type = (msg as? JSONObject)?.optString("type").orEmpty()
+                    .ifEmpty { (msg as? JSONObject)?.optString("action").orEmpty() }
+                recordError(
+                    extId,
+                    "runtime.sendMessage",
+                    if (type.isNotEmpty()) "Mensaje «${type.take(60)}» sin receptor (sin service worker de fondo en Cefrium)."
+                    else "Mensaje sin receptor (sin service worker de fondo en Cefrium)."
+                )
+                MessageReply(error = NO_RECEIVER)
             }
             else -> MessageReply(error = "Operación NXR desconocida.")
+        }
+    }
+
+    private fun originOf(url: String): String {
+        val scheme = url.substringBefore("://", "")
+        if (scheme.isEmpty()) return ""
+        val rest = url.substringAfter("://")
+        val end = rest.indexOfFirst { it == '/' || it == '?' || it == '#' }
+        return "$scheme://" + if (end >= 0) rest.substring(0, end) else rest
+    }
+
+    /** Pestaña de Nexo de [sessionKey] al estilo `tabs.Tab` (id = sesión), o null. */
+    private fun tabInfoForSession(sessionKey: Int): JSONObject? = runCatching {
+        val tab = TabManager.allTabs().firstOrNull {
+            (it.session as? CefriumEngineSession)?.sessionUid?.toInt() == sessionKey
+        } ?: return null
+        tabJson(tab, sessionKey, includeUrl = true)
+    }.getOrNull()
+
+    /** Pestaña activa (sin pestañas, p. ej. en pruebas JVM, null). */
+    private fun activeTabOrNull(): com.nexo.browser.BrowserTab? = runCatching { TabManager.activeTab() }.getOrNull()
+
+    private fun tabJson(tab: com.nexo.browser.BrowserTab, tabId: Int, includeUrl: Boolean): JSONObject {
+        val active = TabManager.activeTab()?.id == tab.id
+        return JSONObject()
+            .put("id", tabId)
+            .put("index", TabManager.allTabs().indexOf(tab).coerceAtLeast(0))
+            .put("windowId", 1)
+            .put("active", active)
+            .put("highlighted", active)
+            .put("selected", active)
+            .put("pinned", tab.pinned)
+            .put("incognito", tab.isPrivate)
+            .put("discarded", tab.session == null)
+            .put("autoDiscardable", true)
+            .put("audible", false)
+            .put("mutedInfo", JSONObject().put("muted", false))
+            .put("groupId", -1)
+            .put("status", if (tab.isLoading) "loading" else "complete")
+            .apply {
+                if (includeUrl) {
+                    put("url", tab.url)
+                    put("title", tab.title)
+                }
+            }
+    }
+
+    /** Registra una respuesta pendiente que deben dar [receivers] destinatarios de [responder]. */
+    private fun registerReply(extId: String, responder: String, receivers: Int, done: (MessageReply) -> Unit): String {
+        val id = nextSecretHex(16)
+        val pending = PendingReply(extId, responder, receivers.coerceAtLeast(1), done)
+        pendingReplies[id] = pending
+        val timeout = Runnable {
+            // Chrome tampoco responde a quien deja el canal abierto sin contestar: cerrarlo sin respuesta.
+            settleReply(id, pending, MessageReply(result = JSONObject()))
+        }
+        pending.timeout = timeout
+        replyScheduler.postDelayed(timeout, REPLY_TIMEOUT_MS)
+        return id
+    }
+
+    private fun settleReply(id: String, pending: PendingReply, reply: MessageReply) {
+        if (!pending.settled.compareAndSet(false, true)) return
+        pendingReplies.remove(id, pending)
+        pending.timeout?.let { replyScheduler.cancel(it) }
+        replyScheduler.post { runCatching { pending.done(reply) } }
+    }
+
+    /** `nxr_reply` de [responder]: la respuesta de un oyente `onMessage`, o que ninguno respondió. */
+    private fun completeReply(payload: JSONObject, responder: String, extId: String): MessageReply {
+        val id = payload.optString("replyId")
+        val pending = pendingReplies[id]
+        if (id.isEmpty() || pending == null || pending.extId != extId || pending.responder != responder) {
+            return MessageReply(error = "Respuesta NXR no esperada.")
+        }
+        if (payload.optBoolean("none", false)) {
+            val finished = synchronized(pending) {
+                if (payload.optBoolean("listener", false)) pending.sawListener = true
+                pending.remaining -= 1
+                pending.remaining <= 0
+            }
+            if (finished) {
+                // Hubo oyente pero no respondió: Chrome entrega `undefined`; sin oyente, error de conexión.
+                settleReply(id, pending, if (pending.sawListener) MessageReply(result = JSONObject()) else MessageReply(error = NO_RECEIVER))
+            }
+        } else {
+            settleReply(id, pending, MessageReply(result = JSONObject().put("response", payload.opt("response") ?: JSONObject.NULL)))
+        }
+        return MessageReply(result = true)
+    }
+
+    private fun panelDispatchScript(nonce: String, envelope: JSONObject): String {
+        val eventName = JSONObject.quote("nxr-panel:$nonce")
+        return "(function(){try{window.dispatchEvent(new CustomEvent($eventName,{detail:$envelope}));}catch(_){}})();"
+    }
+
+    /** La hoja abierta de [extId] se entera de los cambios de almacenamiento de sus content scripts. */
+    private fun notifyPanelStorage(extId: String, originHost: String, payload: JSONObject, reply: MessageReply) {
+        val receiver = panelReceivers[extId] ?: return
+        val changes = (reply.result as? JSONObject)?.optJSONObject("changes")?.takeIf { it.length() > 0 } ?: return
+        val tab = activeTabOrNull() ?: return
+        if (NxrPermissions.extractHost(tab.url) != originHost) return
+        val envelope = JSONObject().put("__nxrEnvelope", 1).put(
+            "storage",
+            JSONObject().put("area", payload.optString("area", NxrStorage.AREA_LOCAL)).put("changes", changes)
+        )
+        replyScheduler.post { receiver.evaluate(panelDispatchScript(receiver.nonce, envelope)) }
+    }
+
+    /** Registra la hoja abierta de [extId] como receptor de `runtime.sendMessage` de sus content scripts. */
+    internal fun registerPanelReceiver(extId: String, receiver: PanelReceiver) {
+        panelReceivers[extId] = receiver
+    }
+
+    internal fun unregisterPanelReceiver(extId: String, panelToken: String) {
+        panelReceivers.computeIfPresent(extId) { _, current -> current.takeUnless { it.panelToken == panelToken } }
+        pendingReplies.entries.filter { it.value.responder == "panel:$extId" }.forEach { (id, pending) ->
+            settleReply(id, pending, MessageReply(error = NO_RECEIVER))
         }
     }
 
@@ -732,7 +926,8 @@ object NxrRuntime {
         context: Context,
         extId: String,
         panelToken: String,
-        baseUrl: String
+        baseUrl: String,
+        incomingNonce: String? = null
     ): String? {
         initialize(context)
         val dir = rootDir ?: return null
@@ -747,6 +942,7 @@ object NxrRuntime {
             .put("description", ext.description)
             .put("permissions", org.json.JSONArray(manifest.permissions.sorted()))
             .put("host_permissions", org.json.JSONArray(NxrPermissions.requestedHostPatterns(manifest)))
+            .put("rulesets", org.json.JSONArray(manifest.dnrRulesets.filter { it.enabled }.map { it.id }))
         return buildString {
             append("(function(){\n'use strict';\n")
             append(shim).append("\n")
@@ -754,21 +950,33 @@ object NxrRuntime {
                 .append("extId:").append(JSONObject.quote(extId))
                 .append(",token:").append(JSONObject.quote(panelToken))
                 .append(",baseUrl:").append(JSONObject.quote(baseUrl))
+                .append(",panel:true")
                 .append(",manifest:").append(manifestSummary.toString())
                 .append(",messages:").append(localeMap.toString())
                 .append("});\n")
             append("window.chrome = __scope.chrome; window.browser = __scope.browser;\n")
+            if (incomingNonce != null) {
+                // Mensajes de sus content scripts (runtime.sendMessage) y cambios de almacenamiento.
+                append("window.addEventListener(").append(JSONObject.quote("nxr-panel:$incomingNonce"))
+                    .append(",function(ev){try{if(ev&&ev.detail)__scope.dispatchIncoming(ev.detail);}catch(_){}});\n")
+            }
             append("})();")
         }
     }
 
-    /** Maneja mensajes `nxr_storage`, `nxr_message` y `nxr_error` provenientes de [NxrExtensionPanel]. */
+    /**
+     * Maneja los mensajes de [NxrExtensionPanel]: `nxr_storage`, `nxr_message`, `nxr_error`,
+     * `nxr_tabs`, `nxr_tab_message`, `nxr_reply`, `nxr_open` y `nxr_close`. Con [done], un
+     * `tabs.sendMessage` devuelve [PENDING] y la respuesta del content script llega por [done].
+     */
     internal fun onPanelMessage(
         extId: String,
         panelToken: String,
         kind: String,
         payload: JSONObject?,
-        originHost: String? = null
+        originHost: String? = null,
+        ui: PanelUi? = null,
+        done: ((MessageReply) -> Unit)? = null
     ): MessageReply {
         if (payload == null) return MessageReply(error = "Carga útil vacía.")
         if (payload.toString().toByteArray(Charsets.UTF_8).size > MAX_PAYLOAD_BYTES) {
@@ -807,7 +1015,17 @@ object NxrRuntime {
                     recordError(extId, "storage.local", "Permiso 'storage' no declarado en manifest.json.")
                     return MessageReply(error = "La extensión no declara el permiso 'storage'.")
                 }
-                handleStorage(extId, activeHost, payload)
+                val reply = handleStorage(extId, activeHost, payload)
+                // Como en Chrome, los content scripts de la pestaña ven los cambios del popup (storage.onChanged).
+                val changes = (reply.result as? JSONObject)?.optJSONObject("changes")
+                if (activeHost != null && changes != null && changes.length() > 0) {
+                    val envelope = JSONObject().put("__nxrEnvelope", 1).put(
+                        "storage",
+                        JSONObject().put("area", payload.optString("area", NxrStorage.AREA_LOCAL)).put("changes", changes)
+                    )
+                    main.post { dispatchMessageToActiveTab(extId, envelope) }
+                }
+                reply
             }
             "nxr_error" -> {
                 recordError(extId, payload.optString("source", "panel"), payload.optString("message", "Error"))
@@ -818,33 +1036,160 @@ object NxrRuntime {
                 val delivered = dispatchMessageToActiveTab(extId, msg)
                 MessageReply(result = JSONObject().put("ok", true).put("nxr", true).put("delivered", delivered))
             }
+            "nxr_reply" -> completeReply(payload, responder = "panel:$extId", extId = extId)
+            "nxr_tabs" -> panelTabs(extId, policy, payload)
+            "nxr_tab_message" -> {
+                if (done == null) return MessageReply(error = NO_RECEIVER)
+                sendToActiveTab(extId, policy, payload.optInt("tabId", -1), payload.opt("message"), done)
+            }
+            "nxr_open" -> panelOpen(extId, payload, ui)
+            "nxr_close" -> {
+                ui?.let { main.post { it.close() } }
+                MessageReply(result = true)
+            }
             else -> MessageReply(error = "Operación NXR desconocida.")
         }
+    }
+
+    /** `tabs.query` del panel: la pestaña activa (con URL y título si la extensión puede verla). */
+    private fun panelTabs(extId: String, policy: NxrPermissions.Policy, payload: JSONObject): MessageReply {
+        val tab = activeTabOrNull()
+        val session = tab?.session as? CefriumEngineSession
+        if (tab == null || session == null || (tab.isPrivate && !policy.allowInPrivate)) {
+            return MessageReply(result = org.json.JSONArray())
+        }
+        val tabId = session.sessionUid.toInt()
+        if (payload.optString("op") == "reload") {
+            if (!NxrPermissions.isAuthorizedForUrl(policy, tab.url, tab.isPrivate)) {
+                return MessageReply(error = "Sin permiso para recargar esta pestaña.")
+            }
+            main.post { TabManager.reload() }
+            return MessageReply(result = true)
+        }
+        // Abrir el popup concede activeTab en Chrome; con permiso de host o `tabs` también se ve la URL.
+        val manifest = rootDir?.let { NxrPackageInstaller.readManifest(it, extId) }
+        val canSeeUrl = NxrPermissions.isAuthorizedForUrl(policy, tab.url, tab.isPrivate) ||
+            (manifest != null && ("activeTab" in manifest.permissions || "tabs" in manifest.permissions) && NxrPermissions.isWebHttpUrl(tab.url))
+        val info = tabJson(tab, tabId, includeUrl = canSeeUrl)
+        val query = payload.optJSONObject("query") ?: JSONObject()
+        if (!tabMatchesQuery(info, query, tab.url)) return MessageReply(result = org.json.JSONArray())
+        return MessageReply(result = org.json.JSONArray().put(info))
+    }
+
+    /** Filtros de `tabs.query` que afectan a la única pestaña que el panel puede ver. */
+    internal fun tabMatchesQuery(info: JSONObject, query: JSONObject, url: String): Boolean {
+        for (flag in listOf("active", "highlighted", "pinned", "audible", "discarded")) {
+            if (query.has(flag) && query.optBoolean(flag) != info.optBoolean(flag)) return false
+        }
+        if (query.has("currentWindow") && !query.optBoolean("currentWindow")) return false
+        if (query.has("lastFocusedWindow") && !query.optBoolean("lastFocusedWindow")) return false
+        if (query.has("incognito") && query.optBoolean("incognito") != info.optBoolean("incognito")) return false
+        if (query.has("status") && query.optString("status") != info.optString("status")) return false
+        if (query.has("windowId") && query.optInt("windowId") !in setOf(1, -2)) return false
+        val patterns = when (val raw = query.opt("url")) {
+            is String -> listOf(raw)
+            is org.json.JSONArray -> (0 until raw.length()).map { raw.optString(it) }
+            else -> emptyList()
+        }
+        if (patterns.isNotEmpty()) {
+            if (!info.has("url")) return false
+            if (patterns.none { com.nexo.browser.extensions.MatchPattern.parse(it)?.matches(url) == true }) return false
+        }
+        return true
+    }
+
+    /** `tabs.sendMessage` del panel a la pestaña activa, con la respuesta de su `onMessage`. */
+    private fun sendToActiveTab(
+        extId: String,
+        policy: NxrPermissions.Policy,
+        tabId: Int,
+        message: Any?,
+        done: (MessageReply) -> Unit
+    ): MessageReply {
+        val tab = activeTabOrNull() ?: return MessageReply(error = NO_RECEIVER)
+        val session = tab.session as? CefriumEngineSession ?: return MessageReply(error = NO_RECEIVER)
+        val sessionKey = session.sessionUid.toInt()
+        if (tabId != sessionKey) return MessageReply(error = "No tab with id: $tabId.")
+        if (!NxrPermissions.isAuthorizedForUrl(policy, tab.url, tab.isPrivate)) return MessageReply(error = NO_RECEIVER)
+        // Cada entrada `content_scripts` con JS es un oyente posible: esperar la respuesta de todas.
+        val generation = session.documentGeneration()
+        val receivers = injectedStages[sessionKey]?.takeIf { it.first == generation }?.second?.let { marks ->
+            synchronized(marks) { marks.count { it.startsWith("$extId:") && it.endsWith(":js") } }
+        } ?: 0
+        if (receivers == 0) return MessageReply(error = NO_RECEIVER)
+        val replyId = registerReply(extId, "tab:$sessionKey", receivers, done)
+        val envelope = JSONObject().put("__nxrEnvelope", 1)
+            .put("message", message ?: JSONObject.NULL)
+            .put("replyId", replyId)
+            .put("sender", JSONObject().put("id", extId))
+        if (!dispatchMessageToActiveTab(extId, envelope)) {
+            pendingReplies[replyId]?.let { settleReply(replyId, it, MessageReply(error = NO_RECEIVER)) }
+        }
+        return PENDING
+    }
+
+    /** `tabs.create`/`tabs.update`/`openOptionsPage` desde el panel. */
+    private fun panelOpen(extId: String, payload: JSONObject, ui: PanelUi?): MessageReply {
+        if (payload.optBoolean("options")) {
+            val opened = ui?.openOptions() == true
+            return if (opened) MessageReply(result = true) else MessageReply(error = "La extensión no tiene página de opciones.")
+        }
+        val raw = payload.optString("url").trim()
+        if (raw.isEmpty()) return MessageReply(error = "Falta la URL.")
+        val path = extensionPagePath(extId, raw)
+        if (path == null && NxrPermissions.isWebHttpUrl(raw)) {
+            val replace = payload.optBoolean("replace")
+            main.post {
+                ui?.close()
+                val active = TabManager.activeTab()
+                if (replace) TabManager.navigate(raw)
+                else TabManager.createTab(raw, isPrivate = active?.isPrivate == true && active.burnerId == null)
+            }
+            return MessageReply(result = JSONObject().put("id", -1).put("url", raw).put("active", true))
+        }
+        // Página propia de la extensión (`options.html`, `chrome.runtime.getURL(...)`): en el mismo panel.
+        val clean = path ?: return MessageReply(error = "URL no permitida desde una extensión.")
+        val opened = ui?.openPage(clean) == true
+        return if (opened) MessageReply(result = JSONObject().put("id", -1).put("active", true)) else MessageReply(error = "No se pudo abrir $clean.")
+    }
+
+    /**
+     * Ruta dentro del paquete si [raw] señala una página de la propia extensión: relativa,
+     * `chrome-extension://…/ruta` o la URL sintética de Nexo (`https://….nexo.invalid/<id>/ruta`).
+     */
+    internal fun extensionPagePath(extId: String, raw: String): String? {
+        val marker = "/${NxrStorage.sanitizeId(extId)}/"
+        val candidate = when {
+            raw.startsWith("chrome-extension://", ignoreCase = true) || raw.startsWith("moz-extension://", ignoreCase = true) ->
+                raw.substringAfter("://").substringAfter('/', "")
+            NxrPermissions.isWebHttpUrl(raw) -> {
+                if (!NxrPermissions.extractHost(raw).endsWith(".nexo.invalid") || !raw.contains(marker)) return null
+                raw.substringAfter(marker)
+            }
+            raw.contains(':') && raw.substringBefore(':').matches(Regex("[A-Za-z][A-Za-z0-9+.-]*")) -> return null
+            else -> raw
+        }
+        return ExtensionManifest.normalizePath(candidate)
     }
 
     private fun handleStorage(extId: String, originHost: String?, payload: JSONObject): MessageReply {
         val store = storage ?: return MessageReply(error = "Almacenamiento NXR no inicializado.")
         return runCatching {
+            val area = payload.optString("area", NxrStorage.AREA_LOCAL).ifEmpty { NxrStorage.AREA_LOCAL }
+            NxrStorage.checkArea(area)
             when (payload.optString("op")) {
-                "get" -> MessageReply(result = store.get(extId, payload.opt("keys"), originHost))
+                "get" -> MessageReply(result = store.get(extId, payload.opt("keys"), originHost, area))
                 "set" -> {
                     val values = payload.optJSONObject("values")
-                        ?: return MessageReply(error = "Se esperaba un objeto en storage.local.set.")
-                    store.set(extId, values, originHost)
-                    MessageReply(result = true)
+                        ?: return MessageReply(error = "Se esperaba un objeto en storage.$area.set.")
+                    MessageReply(result = JSONObject().put("changes", store.set(extId, values, originHost, area)))
                 }
-                "remove" -> {
-                    store.remove(extId, payload.opt("keys"), originHost)
-                    MessageReply(result = true)
-                }
-                "clear" -> {
-                    store.clear(extId, originHost)
-                    MessageReply(result = true)
-                }
+                "remove" -> MessageReply(result = JSONObject().put("changes", store.remove(extId, payload.opt("keys"), originHost, area)))
+                "clear" -> MessageReply(result = JSONObject().put("changes", store.clear(extId, originHost, area)))
                 else -> MessageReply(error = "Operación de almacenamiento no válida.")
             }
         }.getOrElse { err ->
-            recordError(extId, "storage.local", err.message ?: "Error de almacenamiento")
+            recordError(extId, "storage", err.message ?: "Error de almacenamiento")
             MessageReply(error = err.message ?: "Error de almacenamiento")
         }
     }
@@ -865,6 +1210,7 @@ object NxrRuntime {
             is org.json.JSONArray -> message.toString()
             is String -> JSONObject.quote(message)
             is Number, is Boolean -> message.toString()
+            null, JSONObject.NULL -> "null"
             else -> JSONObject().put("type", "NXR_MESSAGE").toString()
         }
         val script = "(function(){try{window.dispatchEvent(new CustomEvent($eventName,{detail:$detailJson}));}catch(_){}})();"

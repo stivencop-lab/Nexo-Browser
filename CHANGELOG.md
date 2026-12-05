@@ -2,6 +2,26 @@
 
 Cambios visibles de cada versión de Nexo Browser. Los APK firmados y sus sumas SHA-256 están en [Releases](https://github.com/stivencop-lab/Nexo-Browser/releases).
 
+## [Sin publicar]
+
+### Barra al desplazar
+
+- **Sale y vuelve en línea recta.** Al bajar por la página, la barra inferior se desliza hacia abajo y al subir vuelve, como en Chrome. Sustituye al «Scroll Compacto», que la plegaba en una mini-píldora con un efecto de profundidad. La barra reaparece al cambiar de pestaña o al cargar otra página. El ajuste pasa a llamarse **Ocultar la barra al desplazar**.
+- **Dock Clásico.** Se oculta con el mismo deslizamiento, sin fundido.
+
+### Reproductor Nexo
+
+- **Adelantar y retroceder funcionan en más videos.** Los saltos de ±10 s, la barra y el doble toque ya no envían el video al inicio cuando el servidor no permite pedir partes del archivo, y los saltos rápidos seguidos se acumulan.
+- **Videos dentro de un `<iframe>`.** Los reproductores incrustados (de otro dominio) se controlan desde Nexo: barra, saltos y pausa llegan al marco que reproduce, y se ignoran los anuncios pequeños.
+- **Aviso claro.** Si el video no permite saltar (directos o servidores sin búsqueda), Nexo lo indica en lugar de no hacer nada. Los subtítulos ya no quedan tapados por los controles.
+
+### Extensiones de escritorio (NXR)
+
+- **Ningún `chrome.*` habitual rompe el script.** Los eventos que Cefrium no ofrece (`tabs.onUpdated`, `alarms.onAlarm`, `contextMenus.onClicked`…) aceptan oyentes y las llamadas no disponibles fallan como en Chrome (`runtime.lastError`).
+- **Popups que hablan con la página.** `tabs.query`, `tabs.sendMessage` con respuesta, `tabs.create`, `runtime.openOptionsPage()` y `window.close()` funcionan en el popup; los content scripts pueden enviar mensajes al popup abierto y `runtime.onMessage` admite `sendResponse`, `return true` y promesas.
+- **Recursos de la extensión en la página.** `chrome.runtime.getURL()` y las URL de la extensión en su CSS cargan los `web_accessible_resources` (imágenes, fuentes, scripts, JSON) en las páginas donde la extensión está autorizada.
+- **Almacenamiento como en Chrome.** `storage.sync` ya no comparte claves con `storage.local`, `storage.onChanged` informa el valor anterior y los cambios del popup llegan a la pestaña activa.
+
 ## [0.40.5] · 2026-11-30
 
 `versionCode 85` · Chromium 158 · Cefrium 0.22.0
