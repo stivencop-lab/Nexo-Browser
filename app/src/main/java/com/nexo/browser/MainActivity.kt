@@ -757,6 +757,11 @@ class MainActivity :
                     if (omnibox.text?.toString() != current.url) omnibox.setText(current.url)
                 }
                 omnibox.selectAll()
+                // Como Chrome: abrir ya la conexión con el buscador mientras se escribe
+                // (solo pestañas normales con conexión directa; nada se descarga).
+                tab?.takeIf { !it.isPrivate && it.networkProfile == null && it.burnerId == null }?.let {
+                    com.nexo.browser.engine.Engines.current.speculativeConnect(this, SearchResolver.searchUrl(this, ""))
+                }
                 setOmniboxIcon(null)
                 clearOmniboxButton.visibility =
                     if (omnibox.text.isNullOrEmpty()) View.GONE else View.VISIBLE
@@ -2534,18 +2539,14 @@ class MainActivity :
         if (!MigrationMode.enabled(this)) {
             captureCurrentTabPreview(force = true)
             (engineView as? com.nexo.browser.engine.cefrium.CefriumPageView)?.onHostPause()
-            // En PiP sin audio de fondo persistente, reenviar onPause() a Cefrium 0.22.0:
-            // mantiene el video visible en la ventana mini, lo recupera al encender pantalla
-            // en Android 10 y pausa automáticamente al cerrar PiP. Fuera de PiP la pausa real
-            // sigue ocurriendo en onStop() para no ocultar páginas bajo diálogos o pantalla dividida.
+            // En PiP, reenviar onPause() a Cefrium: mantiene el video visible en la ventana
+            // mini, lo recupera al encender la pantalla en Android 10 y oculta la página al
+            // cerrar PiP. Desde 0.23.0, con «Audio en segundo plano» activo
+            // (setBackgroundMediaAllowed) ese cierre ya no silencia ni suspende el audio,
+            // así que no hace falta saltarse la llamada. Fuera de PiP la pausa real sigue
+            // en onStop() para no ocultar páginas bajo diálogos o pantalla dividida.
             if (isInPictureInPictureMode) {
-                val tab = TabManager.activeTab()
-                val keepAudioOnClose = tab != null &&
-                    BrowserPrefs.backgroundMedia(this) &&
-                    BrowserMediaController.isPlaybackActive(tab.id)
-                if (!keepAudioOnClose) {
-                    (tab?.session as? com.nexo.browser.engine.cefrium.CefriumEngineSession)?.onHostPauseInPip()
-                }
+                (TabManager.activeTab()?.session as? com.nexo.browser.engine.cefrium.CefriumEngineSession)?.onHostPauseInPip()
             }
             webBackdrop?.setRunning(false)
         }

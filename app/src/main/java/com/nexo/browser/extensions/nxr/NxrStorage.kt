@@ -9,8 +9,9 @@ import java.security.MessageDigest
  * Almacenamiento `chrome.storage.local` aislado por extensión NXR y particionado por origen.
  *
  * Seguridad crítica sobre Cefrium:
- * - Cefrium 0.22.0 no expone mundos V8 aislados para content scripts de terceros, por lo que
- *   el script de contenido comparte el mundo JS principal con la página visitada.
+ * - NXR ejecuta los content scripts de terceros en el mundo JS principal de la página visitada
+ *   (los mundos aislados de Cefrium 0.23.0 solo existen para scripts de document_start y NXR
+ *   aún no los usa), así que el script comparte ese mundo con la página.
  * - Para impedir que un sitio malicioso (`evil.com`) lea o corrompa datos guardados por la misma
  *   extensión en otro sitio (`bank.com`), las operaciones procedentes de content scripts se
  *   particionan estrictamente por `(extId, originHost)` bajo `origins/<sha256(host)>.json`.

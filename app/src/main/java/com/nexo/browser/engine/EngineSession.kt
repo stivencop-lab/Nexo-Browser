@@ -111,6 +111,12 @@ interface EngineDownload {
     val uri: String
     val suggestedName: String? get() = null
     val mimeType: String? get() = null
+    /**
+     * Si [uri] vuelve a dar el archivo con un GET. Falso para una descarga que nació de
+     * un formulario POST (Cefrium 0.23.0, `DownloadItem.getMethod()`): su cuerpo ya no
+     * existe, así que Nexo no la guarda como enlace de origen.
+     */
+    val replayable: Boolean get() = true
     fun discard()
 
     /** Respuesta lista para leer. Bloquea: llamar fuera del hilo principal. */

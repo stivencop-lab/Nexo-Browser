@@ -209,7 +209,11 @@ class CefriumEngineSession internal constructor(
             } else {
                 val old = boundActivity.get()
                 if (old === activity || (old != null && !old.isDestroyed)) return current
-                // La Activity de este navegador ya no existe: otro igual en la nueva.
+                // La Activity de este navegador ya no existe (recreada por un cambio de
+                // configuración, pantalla dividida, plegable): el navegador pasa a la nueva
+                // con su documento, scripts y medios (Cefrium 0.23.0, moveToActivity).
+                if (moveToActivity(current, activity)) return current
+                // Si el motor no pudo moverlo: otro igual en la nueva.
                 EngineDiagnostics.recordSurfaceRebind()
                 EngineDiagnostics.log("recreando superficie de pestaña por Activity destruida")
                 val navigation = runCatching { current.serializeNavigationState() }.getOrNull()
@@ -240,6 +244,21 @@ class CefriumEngineSession internal constructor(
         }
         host?.attachBrowser(this)
         return created
+    }
+
+    /** Mueve [target] a [activity] sin recargar la página; false si hay que recrearlo. */
+    private fun moveToActivity(target: CefriumBrowser, activity: Activity): Boolean {
+        val moved = runCatching { target.moveToActivity(activity) }
+        if (moved.isFailure || target.isClosed) {
+            EngineDiagnostics.log("moveToActivity no pudo mover el navegador; se recrea", moved.exceptionOrNull())
+            return false
+        }
+        boundActivity = WeakReference(activity)
+        EngineDiagnostics.recordSurfaceMove()
+        EngineDiagnostics.log("navegador movido a la Activity nueva (página viva, perfil ${profile.name})")
+        // La superficie del navegador se rehízo para la Activity nueva: la vista la vuelve a tomar.
+        host?.attachBrowser(this)
+        return true
     }
 
     private fun setUp(target: CefriumBrowser, activity: Activity?) {
@@ -353,6 +372,10 @@ class CefriumEngineSession internal constructor(
             target.setMediaPlaybackRequiresUserGesture(BrowserPrefs.autoplay(context) != BrowserPrefs.AUTOPLAY_ALLOW)
             target.setPullToRefreshEnabled(BrowserPrefs.pullToRefresh(context))
             target.setPinchToZoomEnabled(true)
+            // «Audio en segundo plano» (Cefrium 0.23.0): onPause(), también el diferido al cerrar
+            // PiP, oculta la página sin silenciarla ni suspender sus medios. Sigue la preferencia
+            // del usuario, no el estado pasajero de PiP (prepareForPictureInPicture).
+            target.setBackgroundMediaAllowed(BrowserPrefs.backgroundMedia(context))
             applyZoomFor(target, currentUrl)
             if (!isPrivate) com.nexo.browser.SitePermissionStore.applyAllToBrowser(context, target, currentUrl)
             lastDark = null
@@ -653,9 +676,11 @@ class CefriumEngineSession internal constructor(
     }
 
     /**
-     * Reenvía `Activity.onPause()` a Cefrium 0.22.0 durante Picture-in-Picture:
-     * el SDK mantiene la página visible y reproduciendo en PiP, pausa al cerrar la
-     * ventana mini (`onStop`) y recupera la superficie al encender pantalla en Android 10.
+     * Reenvía `Activity.onPause()` a Cefrium durante Picture-in-Picture: el SDK
+     * mantiene la página visible y reproduciendo en PiP, recupera la superficie al
+     * encender la pantalla en Android 10 y, al cerrar la ventana mini, oculta la
+     * página. Con «Audio en segundo plano» (`setBackgroundMediaAllowed`, 0.23.0)
+     * el audio sigue; sin él, se suspende y silencia como antes.
      */
     internal fun onHostPauseInPip() {
         if (closed) return
@@ -1200,7 +1225,11 @@ class CefriumEngineSession internal constructor(
                 TabManager.notifyMessage("No se pudo preparar el archivo de descarga.")
                 return
             }
-            val file = CefriumFileDownload(url, target, item.suggestedName, item.mimeType)
+            // Un POST (formulario que responde con un archivo) solo lo puede bajar el motor:
+            // su URL no vuelve a dar el archivo, así que no se guarda como enlace de origen.
+            val method = runCatching { item.method }.getOrNull()?.uppercase(java.util.Locale.ROOT)
+            val replayable = method == null || method == "GET"
+            val file = CefriumFileDownload(url, target, item.suggestedName, item.mimeType, replayable)
             val scope = com.nexo.browser.SitePermissionStore.scope(isPrivate, params.contextId)
             val progress = com.nexo.browser.DownloadStore.startNative(appContext, item.suggestedName, item.totalBytes, scope) {
                 if (!browser.isClosed) browser.cancelDownload(item.id)

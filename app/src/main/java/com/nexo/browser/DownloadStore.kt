@@ -374,7 +374,7 @@ object DownloadStore {
                 response.close()
                 main.post { callback(false, "Descarga fallida: HTTP ${response.statusCode}") }
             } else {
-                receive(app, response, null, scope, privateEntries, callback)
+                receive(app, response, null, scope, privateEntries, callback, recordSource = download.replayable)
             }
         }
     }
@@ -449,7 +449,8 @@ object DownloadStore {
         source: DownloadSource?,
         scope: String?,
         privateEntries: MutableList<DownloadEntry>?,
-        callback: (Boolean, String) -> Unit
+        callback: (Boolean, String) -> Unit,
+        recordSource: Boolean = true
     ) {
         var file: File? = null
         var job: ActiveDownload? = null
@@ -500,7 +501,7 @@ object DownloadStore {
                 if (active.terminal.get() || active.cancelled) throw CancellationException("cancelada")
                 publishFile(partial, requested).also { active.terminal.set(true) }
             }
-            record(app, target, response.uri, mime, scope, privateEntries)
+            record(app, target, if (recordSource) response.uri else "", mime, scope, privateEntries)
             if (scope == null) showDone(app, target.name)
             main.post { callback(true, if (scope == null) "Descargado: ${target.name}"
                 else "Archivo guardado en Descargas privadas") }

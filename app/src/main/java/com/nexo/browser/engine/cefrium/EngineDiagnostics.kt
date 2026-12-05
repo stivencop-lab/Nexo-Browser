@@ -39,6 +39,7 @@ object EngineDiagnostics {
     private val rendererCrashes = java.util.concurrent.atomic.AtomicLong(0)
     private val rendererKills = java.util.concurrent.atomic.AtomicLong(0)
     private val surfaceRebinds = java.util.concurrent.atomic.AtomicLong(0)
+    private val surfaceMoves = java.util.concurrent.atomic.AtomicLong(0)
     private val surfaceRecoveries = java.util.concurrent.atomic.AtomicLong(0)
     private val watchdogRecreations = java.util.concurrent.atomic.AtomicLong(0)
     private val bridgeMessages = java.util.concurrent.atomic.AtomicLong(0)
@@ -63,6 +64,7 @@ object EngineDiagnostics {
         if (isKill) rendererKills.incrementAndGet() else rendererCrashes.incrementAndGet()
     }
     internal fun recordSurfaceRebind() { surfaceRebinds.incrementAndGet() }
+    internal fun recordSurfaceMove() { surfaceMoves.incrementAndGet() }
     internal fun recordSurfaceRecovery() { surfaceRecoveries.incrementAndGet() }
     internal fun recordWatchdogRecreation() { watchdogRecreations.incrementAndGet() }
     internal fun recordBridgeMessage(accepted: Boolean) {
@@ -72,7 +74,7 @@ object EngineDiagnostics {
     fun countersSummary(): String {
         val avg = averageLoadMs()
         val timing = if (lastLoadMs >= 0L) " · última=${lastLoadMs}ms (media=${avg}ms)" else ""
-        return "cargas=${documentLoads.get()}$timing · rebinds=${surfaceRebinds.get()} · " +
+        return "cargas=${documentLoads.get()}$timing · rebinds=${surfaceRebinds.get()} (moves=${surfaceMoves.get()}) · " +
             "recoveries=${surfaceRecoveries.get()} (watchdog=${watchdogRecreations.get()}) · " +
             "kills=${rendererKills.get()} · crashes=${rendererCrashes.get()} · " +
             "bridge=${bridgeMessages.get()} (rechazados=${bridgeRejected.get()})"

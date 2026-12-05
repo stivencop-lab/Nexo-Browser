@@ -2,6 +2,8 @@
 
 > Documento técnico de la migración en respuesta al issue [`#84`](https://github.com/stivencop414-bot/Nexo-Browser/issues/84) abierto por el mantenedor de Cefrium (`vejeta`), con contraste directo frente al código fuente y la firma pública `cefrium-sdk.api` de **Cefrium `0.22.0`** (Chromium `158.0.8127.18`).
 
+> **Actualización:** Nexo usa ya Cefrium `0.23.0`. Qué límites de la sección 4 cierra y cómo los adopta Nexo: [`CEFRIUM-0.23-MIGRACION.md`](CEFRIUM-0.23-MIGRACION.md).
+
 ---
 
 ## 1. Resumen de la migración

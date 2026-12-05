@@ -4,6 +4,24 @@ Cambios visibles de cada versión de Nexo Browser. Los APK firmados y sus sumas 
 
 ## [Sin publicar]
 
+### Motor: Cefrium 0.23.0 (Chromium 158.0.8127.18)
+
+- **Actualizado de Cefrium 0.22.0 a 0.23.0**, mismo Chromium. Firma GPG y hashes SHA-256 verificados (`gradle/cefrium-0.23.0.sha256`).
+- **Enlaces a otras apps.** `tel:`, `mailto:`, `geo:` e `intent:` vuelven a abrir su app también desde iframes y pestañas en segundo plano (en 0.22.0 el motor no hacía nada).
+- **Picture-in-Picture del sitio.** El botón PiP de los reproductores web (`video.requestPictureInPicture()`) abre una ventana flotante real con el video.
+- **Audio en segundo plano y PiP.** Con «Audio en segundo plano» activo, cerrar la ventana mini o apagar la pantalla ya no silencia el audio, y Android 10 recupera la imagen al encender la pantalla en PiP.
+- **La pestaña sigue viva al girar o redimensionar.** Si Android recrea la ventana (modo oscuro del sistema, pantalla dividida, plegables), la página continúa con su estado, sus scripts y su reproducción en vez de recargarse.
+- **Cookies propias más exactas.** La opción «Solo propias» decide con el sitio de primer nivel que da el motor, también en iframes anidados.
+- **Global Privacy Control también por HTTP.** Con GPC activo, cada petición lleva la cabecera `Sec-GPC: 1`, no solo `navigator.globalPrivacyControl`.
+- **Conexión anticipada.** Nexo abre la conexión con el buscador al tocar la barra de direcciones y con el destino al navegar (solo pestañas normales con conexión directa).
+- **Descargas de formularios.** Los archivos que llegan de un formulario (POST) ya no guardan un «enlace de origen» que no vuelve a dar el archivo.
+- **Menos memoria retenida.** Las esperas del canal de la página se liberan en cuanto un iframe navega o desaparece (`onQueryCanceled`).
+- **APK release.** Vuelve el *resource shrinking* optimizado de R8: el plugin de Cefrium ya genera IDs de recursos no finales.
+
+### Extensiones (declarativeNetRequest)
+
+- **`upgradeScheme`, `redirect` y `modifyHeaders`.** Además de bloquear, las reglas estáticas MV3 pueden pasar a HTTPS, redirigir (URL, `transform` para quitar parámetros de rastreo, o recursos de la extensión para subrecursos) y fijar o quitar cabeceras de petición. Como en Chrome, redirigir y cambiar cabeceras exigen permiso de host sobre el sitio.
+
 ### Barra al desplazar
 
 - **Sale y vuelve en línea recta.** Al bajar por la página, la barra inferior se desliza hacia abajo y al subir vuelve, como en Chrome. Sustituye al «Scroll Compacto», que la plegaba en una mini-píldora con un efecto de profundidad. La barra reaparece al cambiar de pestaña o al cargar otra página. El ajuste pasa a llamarse **Ocultar la barra al desplazar**.

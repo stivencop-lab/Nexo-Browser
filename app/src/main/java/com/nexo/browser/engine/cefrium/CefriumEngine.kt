@@ -120,8 +120,14 @@ object CefriumEngine : BrowserEngine {
 
     override fun parseState(raw: String): EngineSessionState? = CefriumState.parse(raw)
 
-    /** Cefrium no expone conexión anticipada todavía. */
-    override fun speculativeConnect(context: Context, url: String) = Unit
+    /** `CefriumProfile.preconnect` (Cefrium 0.23.0); nada si el motor aún no arrancó. */
+    override fun speculativeConnect(context: Context, url: String, isPrivate: Boolean) {
+        if (!started || !(url.startsWith("https://") || url.startsWith("http://"))) return
+        runCatching {
+            val profile = if (isPrivate) CefriumProfile.incognito() else CefriumProfile.getDefault()
+            profile.preconnect(url)
+        }
+    }
 
     override fun clearAllData(context: Context, onDone: (Boolean, String?) -> Unit) {
         if (!started) {

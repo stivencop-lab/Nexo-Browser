@@ -1,0 +1,28 @@
+# Cefrium 0.23.0 artifact manifest
+
+status: integrated
+sdk: 0.23.0
+chromium: 158.0.8127.18
+min_sdk: 29
+license: LGPL-3.0-or-later
+source: https://codeberg.org/cefrium/cef-android
+repository: https://maven.cefrium.com
+
+# SHA-256 values verified against both Maven .sha256 sidecars and GPG-signed SHA256SUMS-0.23.0.
+com.cefrium:cefrium-sdk-core:0.23.0: c2fd43693e91f18c6a58acfffb78c76c3e14ce0ba6aac86f5fe849bbad7cac7d
+com.cefrium:cefrium-native-codecs-arm64-v8a:0.23.0: 2fc2e3315bd2cd5b8c939c85e06af466b7e52ae8094b5023af83203ada35c01f
+com.cefrium:cefrium-native-codecs-armeabi-v7a:0.23.0: b70e461060a58d34428af6b9354bb15e17a741ac0b201d2d6821e005b9dff56e
+com.cefrium:cefrium-native-codecs-x86_64:0.23.0: fd9e451087d8d8ef0cdb908437652702cc3537e0074aecb582939c539b11a1e3
+com.cefrium:cefrium-gradle-plugin:0.23.0:jar: d0fbb9a36bffa303b9a3785002535a2dc47fecd12f3482ad0f9e1e7d6c94d6b2
+com.cefrium:cefrium-sdk-core:0.23.0:pom: 399f9f84163399914b78362d2d463e8aff624a5db2a36b460ea3907b5462aca0
+com.cefrium:cefrium-sdk:0.23.0:pom: 65b74f53ee58cb693a33704f9c47feb36d205971f5602dcca853bc31203425bd
+
+# Official Codeberg release verification (v0.23.0, 2026-11-30):
+# SHA256SUMS-0.23.0.asc: valid detached signature (GOODSIG / VALIDSIG).
+# Maintainer fingerprint: 2A840ED00DE669F4219B8B3302A79E3B82151695
+# Signing subkey: 5B639D9BFE995C6418CEFA8970CB7258A38E268F
+# SBOM SPDX SHA-256: 6cc48ad5b997873b6e9494ad539ad669fac6f7aceaf6757bdd16acc329d22ba2
+# NOTICE SHA-256: 949548e8b4a5601ced473c809eafa94d2069bc66279e99cb533408e5255a357a
+# SHA256SUMS-0.23.0 file SHA-256: f5d5513df6e37b4f15da5499e95dd18d54161c73a0b050c9f5d1a76efec71f42
+# Note: same engine as 0.22.0 (Chromium 158.0.8127.18, CEF branch 8127); 0.23.0 adds API only.
+# Note: the Gradle plugin now generates non-final Chromium R fields (AGP 9 optimized shrinking).
