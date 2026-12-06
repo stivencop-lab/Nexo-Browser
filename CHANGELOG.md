@@ -2,7 +2,9 @@
 
 Cambios visibles de cada versión de Nexo Browser. Los APK firmados y sus sumas SHA-256 están en [Releases](https://github.com/stivencop-lab/Nexo-Browser/releases).
 
-## [Sin publicar]
+## [0.40.6] · 2026-12-06
+
+`versionCode 86` · Chromium 158 · Cefrium 0.23.0
 
 ### Motor: Cefrium 0.23.0 (Chromium 158.0.8127.18)
 
@@ -39,6 +41,10 @@ Cambios visibles de cada versión de Nexo Browser. Los APK firmados y sus sumas 
 - **Popups que hablan con la página.** `tabs.query`, `tabs.sendMessage` con respuesta, `tabs.create`, `runtime.openOptionsPage()` y `window.close()` funcionan en el popup; los content scripts pueden enviar mensajes al popup abierto y `runtime.onMessage` admite `sendResponse`, `return true` y promesas.
 - **Recursos de la extensión en la página.** `chrome.runtime.getURL()` y las URL de la extensión en su CSS cargan los `web_accessible_resources` (imágenes, fuentes, scripts, JSON) en las páginas donde la extensión está autorizada.
 - **Almacenamiento como en Chrome.** `storage.sync` ya no comparte claves con `storage.local`, `storage.onChanged` informa el valor anterior y los cambios del popup llegan a la pestaña activa.
+
+### Mantenimiento
+
+- Gradle 9.9.3, RE2/J 1.9 y material-color-utilities 6.1.0.
 
 ## [0.40.5] · 2026-11-30
 

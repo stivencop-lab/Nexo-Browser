@@ -1,12 +1,12 @@
 # Compilar y probar Nexo con Cefrium
 
-Nexo Browser usa **Cefrium 0.22.0** (Chromium `158.0.8127.18`) como único motor tanto en `:app` como en el proyecto de referencia `cefrium-prototype/`.
+Nexo Browser usa **Cefrium 0.23.0** (Chromium `158.0.8127.18`) como único motor tanto en `:app` como en el proyecto de referencia `cefrium-prototype/`.
 
 ## Requisitos del entorno de compilación
 
 Definidos en [`.github/workflows/main.yml`](../.github/workflows/main.yml):
 
-- **JDK 25** (`temurin` 25): el bytecode de `com.cefrium:cefrium-sdk-core:0.22.0` es Java 25 y el plugin `com.cefrium` comprueba la versión del compilador en cada tarea `JavaCompile`.
+- **JDK 25** (`temurin` 25): el bytecode de `com.cefrium:cefrium-sdk-core:0.23.0` es Java 25 y el plugin `com.cefrium` comprueba la versión del compilador en cada tarea `JavaCompile`.
 - **Android SDK**: `platforms;android-37.2` para compilar, `build-tools;36.0.0` que selecciona AGP, `build-tools;37.0.0` para los verificadores del proyecto y `platform-tools` para ADB. La aplicación apunta a API 35 y requiere Android 10 o posterior (API 29).
 - **Gradle**: wrapper `9.9.2` (`gradle/wrapper/gradle-wrapper.properties`) con AGP `9.5.3` y Kotlin `2.4.10`.
 - **Node.js 20+**: ejecuta las regresiones JavaScript (`node --test app/src/test/js/*.test.cjs`) sin dependencias externas.
@@ -57,13 +57,13 @@ El ejemplo instala el APK ARM64. La firma de depuración es distinta a la de los
 
 2. **`prototype`:**
    - Instala JDK 25 y Android SDK `37.2` / `build-tools;37.0.0`.
-   - Ejecuta `./gradlew :app:assembleDebug --no-daemon --stacktrace` en `cefrium-prototype/` (que también fija `com.cefrium` `0.22.0`).
+   - Ejecuta `./gradlew :app:assembleDebug --no-daemon --stacktrace` en `cefrium-prototype/` (que también fija `com.cefrium` `0.23.0`).
 
 3. **`release` (solo desde `main` o tags `v*` integrados en `main`):**
    - Compila el release **sin acceso a los secretos de firma**, valida `check_release_reflection.py` y `check_apk_identity.py`, firma los APKs `arm64-v8a` y `armeabi-v7a` (v2/v3, sin v1), verifica el certificado con `tools/verify_apk_signature.py`, genera `SHA256SUMS.txt` y publica la GitHub Release.
 
 ## Hashes verificados del SDK
 
-Las huellas SHA-256 de todos los artefactos `com.cefrium:*:0.22.0` (verificadas contra Maven `.sha256` y `SHA256SUMS-0.22.0.asc` firmado con GPG) están fijadas en [`gradle/cefrium-0.22.0.sha256`](../gradle/cefrium-0.22.0.sha256).
+Las huellas SHA-256 de todos los artefactos `com.cefrium:*:0.23.0` (verificadas contra Maven `.sha256` y `SHA256SUMS-0.23.0.asc` firmado con GPG) están fijadas en [`gradle/cefrium-0.23.0.sha256`](../gradle/cefrium-0.23.0.sha256).
 
 La publicación del SDK ofrece el código fuente y los avisos correspondientes a esa versión. [Licencias y avisos de terceros](LICENCIAS.md)

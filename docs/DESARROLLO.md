@@ -6,7 +6,7 @@ Cómo compilar, probar y publicar Nexo Browser. Para el detalle del motor y de l
 
 | Herramienta | Versión |
 | --- | --- |
-| JDK | **25** (Temurin). El SDK de Cefrium 0.22.0 está compilado para Java 25. |
+| JDK | **25** (Temurin). El SDK de Cefrium 0.23.0 está compilado para Java 25. |
 | Android SDK | `platforms;android-37.2`, `build-tools;37.0.0` y `platform-tools`. |
 | Gradle | Wrapper **9.9.2** con AGP 9.5.3 y Kotlin 2.4.10 (incluido en el repositorio). |
 | Node.js | **20** o posterior para las regresiones JavaScript. |
@@ -119,6 +119,6 @@ El workflow compila desde el código versionado sin acceso a secretos y verifica
 ## Solución de problemas
 
 - **Gradle no encuentra el SDK o el JDK.** Revisa `./gradlew --version`, `JAVA_HOME` y que `android-37.2` esté instalado.
-- **Gradle rechaza una huella de Cefrium.** Las dependencias `com.cefrium` se verifican con [`gradle/verification-metadata.xml`](../gradle/verification-metadata.xml) y [`gradle/cefrium-0.22.0.sha256`](../gradle/cefrium-0.22.0.sha256). Comprueba el repositorio Maven y la versión resuelta.
+- **Gradle rechaza una huella de Cefrium.** Las dependencias `com.cefrium` se verifican con [`gradle/verification-metadata.xml`](../gradle/verification-metadata.xml) y [`gradle/cefrium-0.23.0.sha256`](../gradle/cefrium-0.23.0.sha256). Comprueba el repositorio Maven y la versión resuelta.
 - **Página en negro o corte al volver de segundo plano.** Captura `adb logcat -s NexoEngine NexoResumeBridge CefriumBrowser chromium AndroidRuntime` y abre el diagnóstico del motor tocando el texto de la versión al final de **Ajustes**.
 - **Una extensión reactivada no responde.** Recarga las páginas donde ya se habían ejecutado sus scripts: NXR retira sus estilos y revoca el puente al desactivarla.
