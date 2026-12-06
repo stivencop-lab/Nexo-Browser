@@ -6,15 +6,15 @@ El código propio de Nexo Browser se distribuye bajo **Apache License 2.0** (`Ap
 
 ## Motor Cefrium, CEF y Chromium
 
-Nexo compila con **Cefrium 0.22.0**, que integra **Chromium 158.0.8127.18**. Gradle resuelve `cefrium-sdk-core` y los módulos nativos de códecs para ARM de 64 y 32 bits. Cada APK lleva las bibliotecas de su arquitectura. La licencia declarada para el SDK es **LGPL-3.0-or-later**. El código original de CEF usa **BSD-3-Clause** y los componentes integrados de Chromium conservan sus propias licencias. [Dependencias de Nexo](../app/build.gradle.kts) · [POM del SDK](https://maven.cefrium.com/com/cefrium/cefrium-sdk-core/0.22.0/cefrium-sdk-core-0.22.0.pom) · [Licencias del motor](https://codeberg.org/cefrium/cef-android/src/tag/v0.22.0/LICENSE-CEFRIUM.md)
+Nexo compila con **Cefrium 0.23.0**, que integra **Chromium 158.0.8127.18**. Gradle resuelve `cefrium-sdk-core` y los módulos nativos de códecs para ARM de 64 y 32 bits. Cada APK lleva las bibliotecas de su arquitectura. La licencia declarada para el SDK es **LGPL-3.0-or-later**. El código original de CEF usa **BSD-3-Clause** y los componentes integrados de Chromium conservan sus propias licencias. [Dependencias de Nexo](../app/build.gradle.kts) · [POM del SDK](https://maven.cefrium.com/com/cefrium/cefrium-sdk-core/0.23.0/cefrium-sdk-core-0.23.0.pom) · [Licencias del motor](https://codeberg.org/cefrium/cef-android/src/tag/v0.23.0/LICENSE-CEFRIUM.md)
 
-| Recurso | Referencia para Cefrium 0.22.0 |
+| Recurso | Referencia para Cefrium 0.23.0 |
 | --- | --- |
-| Código fuente y publicación | [Etiqueta v0.22.0](https://codeberg.org/cefrium/cef-android/src/tag/v0.22.0) · [Publicación oficial](https://codeberg.org/cefrium/cef-android/releases/tag/v0.22.0) |
-| Textos de LGPL y GPL que acompañan al SDK | [LGPL-3.0-or-later](https://codeberg.org/cefrium/cef-android/src/tag/v0.22.0/LICENSES/LGPL-3.0-or-later.txt) · [GPL-3.0-or-later](https://codeberg.org/cefrium/cef-android/src/tag/v0.22.0/LICENSES/GPL-3.0-or-later.txt) |
-| Licencia de CEF | [BSD-3-Clause](https://codeberg.org/cefrium/cef-android/src/tag/v0.22.0/LICENSES/BSD-3-Clause.txt) |
-| Atribuciones e inventario de componentes | [NOTICE oficial](https://codeberg.org/cefrium/cef-android/releases/download/v0.22.0/cefrium-sdk-0.22.0-NOTICE.txt) · [Inventario SPDX del SDK](https://codeberg.org/cefrium/cef-android/releases/download/v0.22.0/cefrium-sdk-0.22.0.spdx.json) |
-| Integridad de los artefactos | [Huellas fijadas por Nexo](../gradle/cefrium-0.22.0.sha256) · [Sumas del proveedor](https://codeberg.org/cefrium/cef-android/releases/download/v0.22.0/SHA256SUMS-0.22.0) |
+| Código fuente y publicación | [Etiqueta v0.23.0](https://codeberg.org/cefrium/cef-android/src/tag/v0.23.0) · [Publicación oficial](https://codeberg.org/cefrium/cef-android/releases/tag/v0.23.0) |
+| Textos de LGPL y GPL que acompañan al SDK | [LGPL-3.0-or-later](https://codeberg.org/cefrium/cef-android/src/tag/v0.23.0/LICENSES/LGPL-3.0-or-later.txt) · [GPL-3.0-or-later](https://codeberg.org/cefrium/cef-android/src/tag/v0.23.0/LICENSES/GPL-3.0-or-later.txt) |
+| Licencia de CEF | [BSD-3-Clause](https://codeberg.org/cefrium/cef-android/src/tag/v0.23.0/LICENSES/BSD-3-Clause.txt) |
+| Atribuciones e inventario de componentes | [NOTICE oficial](https://codeberg.org/cefrium/cef-android/releases/download/v0.23.0/cefrium-sdk-0.23.0-NOTICE.txt) · [Inventario SPDX del SDK](https://codeberg.org/cefrium/cef-android/releases/download/v0.23.0/cefrium-sdk-0.23.0.spdx.json) |
+| Integridad de los artefactos | [Huellas fijadas por Nexo](../gradle/cefrium-0.23.0.sha256) · [Sumas del proveedor](https://codeberg.org/cefrium/cef-android/releases/download/v0.23.0/SHA256SUMS-0.23.0) |
 
 ## Recursos incluidos y dependencias directas
 

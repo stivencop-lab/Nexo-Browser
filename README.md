@@ -14,7 +14,7 @@
 
 <br /><br />
 
-<a href="#descargar"><img src="https://img.shields.io/badge/Descargar%20para%20Android-v0.40.5-2563EB?style=for-the-badge&logo=android&logoColor=white&labelColor=1F232E" alt="Descargar Nexo Browser v0.40.5 para Android" /></a>
+<a href="#descargar"><img src="https://img.shields.io/badge/Descargar%20para%20Android-v0.40.6-2563EB?style=for-the-badge&logo=android&logoColor=white&labelColor=1F232E" alt="Descargar Nexo Browser v0.40.6 para Android" /></a>
 
 <br /><br />
 
@@ -22,7 +22,7 @@
 Sin Google Play Services, sin analítica, sin cuentas.
 
 <a href="#descargar">Descargar</a> ·
-<a href="#novedades-en-v0405">Novedades</a> ·
+<a href="#novedades-en-v0406">Novedades</a> ·
 <a href="#funciones">Funciones</a> ·
 <a href="#primeros-pasos">Primeros pasos</a> ·
 <a href="#privacidad-y-seguridad">Privacidad</a> ·
@@ -43,14 +43,14 @@ Sin Google Play Services, sin analítica, sin cuentas.
 
 ## Descargar
 
-**Nexo Browser v0.40.5** · Android 10 o posterior · teléfonos ARM
+**Nexo Browser v0.40.6** · Android 10 o posterior · teléfonos ARM
 
 | Tu teléfono | APK firmado | Tamaño aprox. |
 | --- | --- | ---: |
-| **64 bits**: casi todos los teléfonos actuales | [Nexo-v0.40.5-arm64-v8a.apk](https://github.com/stivencop-lab/Nexo-Browser/releases/download/v0.40.5/Nexo-v0.40.5-arm64-v8a.apk) | 115 MiB |
-| **32 bits**: teléfonos antiguos o de gama de entrada | [Nexo-v0.40.5-armeabi-v7a.apk](https://github.com/stivencop-lab/Nexo-Browser/releases/download/v0.40.5/Nexo-v0.40.5-armeabi-v7a.apk) | 88 MiB |
+| **64 bits**: casi todos los teléfonos actuales | [Nexo-v0.40.6-arm64-v8a.apk](https://github.com/stivencop-lab/Nexo-Browser/releases/download/v0.40.6/Nexo-v0.40.6-arm64-v8a.apk) | 112 MiB |
+| **32 bits**: teléfonos antiguos o de gama de entrada | [Nexo-v0.40.6-armeabi-v7a.apk](https://github.com/stivencop-lab/Nexo-Browser/releases/download/v0.40.6/Nexo-v0.40.6-armeabi-v7a.apk) | 84 MiB |
 
-[Notas de la versión](https://github.com/stivencop-lab/Nexo-Browser/releases/tag/v0.40.5) · [SHA256SUMS.txt](https://github.com/stivencop-lab/Nexo-Browser/releases/download/v0.40.5/SHA256SUMS.txt) · [Todas las versiones](https://github.com/stivencop-lab/Nexo-Browser/releases)
+[Notas de la versión](https://github.com/stivencop-lab/Nexo-Browser/releases/tag/v0.40.6) · [SHA256SUMS.txt](https://github.com/stivencop-lab/Nexo-Browser/releases/download/v0.40.6/SHA256SUMS.txt) · [Todas las versiones](https://github.com/stivencop-lab/Nexo-Browser/releases)
 
 - **¿No sabes cuál elegir?** Descarga el de 64 bits. Si Android dice que la app no es compatible con tu teléfono, usa el de 32 bits.
 - **Primera instalación.** Android te pedirá permitir la instalación desde el navegador o el gestor de archivos que abra el APK.
@@ -75,14 +75,16 @@ Android solo actualiza encima si el APK tiene el mismo paquete (`com.nexo.browse
 
 </details>
 
-## Novedades en v0.40.5
+## Novedades en v0.40.6
 
-- **Nexo Dark sin destello blanco.** Las páginas claras se oscurecen desde el primer milisegundo antes del primer pintado mediante hojas adoptadas (`adoptedStyleSheets`), lienzo inicial sincronizado por sitio y relevo sin parpadeo hacia Dark Reader.
-- **Traductor moderno Liquid Glass.** Nexo detecta localmente páginas en otro idioma y muestra una píldora flotante discreta arriba con traducción en un toque, botón «Original», cambio rápido de idioma y reglas «Traducir siempre / Nunca» por sitio.
-- **Subtítulos en vivo más precisos y sincronizados.** Soporte nativo para japonés y escrituras sin espacios (CJK/tailandés), filtro anti-alucinaciones frente a música y ruido, ganancia de audio que no amplifica silencios y cola de traducción sin arrastre de líneas atrasadas.
-- **Reproductor Nexo (modo cine HTML5 nativo).** Botón **Reproductor** en cualquier página con video y acceso en pantalla completa para reemplazar los controles del sitio por el reproductor nativo de Nexo con barra de progreso interactiva y vista previa, saltos **±10 s**, silencio, bucle, velocidad, ajuste de imagen, bloqueo y gestos.
+- **Motor Cefrium 0.23.0.** El mismo Chromium 158 con más funciones: los enlaces `tel:`, `mailto:` e `intent:` vuelven a abrir su app también desde iframes, el botón PiP de los reproductores web abre una ventana flotante y la pestaña sigue viva (sin recargar) cuando Android recrea la ventana por el modo oscuro o la pantalla dividida.
+- **Audio en segundo plano sin cortes.** Con la opción activa, cerrar la ventana mini o apagar la pantalla ya no silencia el audio.
+- **La barra sale en línea recta.** Al bajar por la página, la barra inferior se desliza hacia abajo y vuelve al subir, como en Chrome. El ajuste pasa a llamarse **Ocultar la barra al desplazar**.
+- **Reproductor Nexo: adelantar y retroceder funcionan en más videos**, también en reproductores dentro de un `<iframe>`, y Nexo avisa cuando un video no permite saltar.
+- **Extensiones de escritorio más compatibles.** Popups que hablan con la página, recursos de la extensión en los sitios, `storage.sync` como en Chrome y reglas de red que pasan a HTTPS, redirigen o cambian cabeceras.
+- **Más privacidad y un APK más ligero.** Global Privacy Control también como cabecera `Sec-GPC: 1`, cookies «Solo propias» más exactas y unos 3,5 MB menos por APK.
 
-La v0.40.4 introdujo la traducción de subtítulos por frases completas y el modelo nova-3 en todos los idiomas.
+La v0.40.5 trajo Nexo Dark sin destello blanco, el traductor Liquid Glass y el modo cine del Reproductor Nexo.
 
 [Registro de cambios completo](CHANGELOG.md)
 
@@ -95,7 +97,7 @@ La v0.40.4 introdujo la traducción de subtítulos por frases completas y el mod
 | **Privadas y Burner** | Perfiles aislados que no dejan historial ni miniaturas. Cada identidad Burner puede tener su propio proxy y correo temporal. [Guía](docs/PESTANAS-RED-BURNER.md) |
 | **Control del sitio** | Zoom, modo oscuro, escudo y permisos (cámara, micrófono, ubicación y notificaciones) por sitio, desde el icono junto al dominio. |
 | **Lectura** | Modo lectura con tipografía ajustable y lectura en voz alta, archivo sin conexión (hasta 50 artículos o 10 MB) y traducción reversible de la página. [Traducción](docs/TRADUCCION-EN-LINEA.md) |
-| **Multimedia** | Reproductor Nexo HTML5 (modo cine con barra interactiva y saltos ±10 s), vídeo flotante (PiP), gestos y velocidad en pantalla completa, controles en la notificación y reproducción en segundo plano. |
+| **Multimedia** | Reproductor Nexo HTML5 (modo cine con barra interactiva y saltos ±10 s), vídeo flotante (PiP), también desde el botón PiP del sitio, gestos y velocidad en pantalla completa, controles en la notificación y reproducción en segundo plano. |
 | **Subtítulos en vivo** | Pistas del vídeo, texto del reproductor o transcripción del audio con tu clave de Deepgram, con traducción opcional. [Guía](docs/DIAGNOSTICO-SUBTITULOS.md) |
 | **Nexo AI** | Conversaciones guardadas, resumen y preguntas sobre la página, agente que propone acciones que tú confirmas y comparación de modelos. [Guía](docs/NEXO-AI-5.1.md) |
 | **Apariencia** | Temas Obsidian, OLED, Paper o Sistema; acentos Monocromo, Cobalto Editorial, Bermellón y Salvia; barra Liquid Glass con tres intensidades. |
@@ -125,7 +127,7 @@ El **Extension Hub** instala desde **Chrome Web Store** y **Edge Add-ons**, arch
 
 | Funciona | Limitado por el motor |
 | --- | --- |
-| Scripts y estilos en los sitios permitidos, ventanas de la extensión (popup y opciones), almacenamiento y reglas de bloqueo estáticas (DNR), como las de uBlock Origin Lite. | Service Workers MV3 persistentes, reglas DNR dinámicas, `redirect` y `modifyHeaders`. |
+| Scripts y estilos en los sitios permitidos, ventanas de la extensión (popup y opciones), almacenamiento y reglas estáticas DNR (bloquear, permitir, pasar a HTTPS, redirigir y cambiar cabeceras de petición), como las de uBlock Origin Lite. | Service Workers MV3 persistentes, reglas DNR dinámicas y cambios en cabeceras de respuesta. |
 
 [Compatibilidad detallada y API admitidas](docs/NEXO-EXTENSION-HUB.md)
 

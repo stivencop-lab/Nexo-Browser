@@ -1,6 +1,6 @@
 # Cefrium prototype
 
-Independent arm64 smoke project for Cefrium 0.22.0 (Chromium 158.0.8127.18). The project uses JDK 25, Gradle 9.9.2, AGP 9.5.3 and minSdk 29.
+Independent arm64 smoke project for Cefrium 0.23.0 (Chromium 158.0.8127.18). The project uses JDK 25, Gradle 9.9.2, AGP 9.5.3 and minSdk 29.
 
 ## Build
 
@@ -40,6 +40,6 @@ Tap **Micrófono** on the loopback page to verify that the browser resolves the 
 | `CefriumPermissionHandler` | `onPermissionRequest`; `grant()`/`deny()` answer the whole permission set |
 | `CefriumWindowHandler` | `onCreateWindow(opener, popup, url, userGesture)`: the popup is a `CefriumBrowser` |
 | `CefriumFullscreenHandler` | `onFullscreenChanged` |
-| `CefriumMediaController` | `onMediaAccessChanged`, `isPlayingAudio`, `setAudioMuted`, `stopMediaSession` (still no playback-metadata callback in 0.22.0) |
+| `CefriumMediaController` | `onMediaAccessChanged`, `isPlayingAudio`, `setAudioMuted`, `stopMediaSession` (0.23.0 adds `setMediaSessionListener` for playback metadata; not used here) |
 | `CefriumDownloadManager` | `CefriumDownloadClient` (per browser) + `CefriumProfile.DownloadObserver` (per profile) |
 | `CefriumCookieStore` | `CefriumCookieManager`: Set-Cookie strings, `getCookie` returns the Cookie header |

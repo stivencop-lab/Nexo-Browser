@@ -2,8 +2,8 @@
 
 ## Decisión
 
-Nexo usa un solo motor: **Chromium 158 embebido con Cefrium 0.22.0** (`com.cefrium:*`,
-LGPL-3.0-or-later, hashes verificados por GPG y Maven en [`gradle/cefrium-0.22.0.sha256`](../gradle/cefrium-0.22.0.sha256)).
+Nexo usa un solo motor: **Chromium 158 embebido con Cefrium 0.23.0** (`com.cefrium:*`,
+LGPL-3.0-or-later, hashes verificados por GPG y Maven en [`gradle/cefrium-0.23.0.sha256`](../gradle/cefrium-0.23.0.sha256)).
 Se retiraron GeckoView y Android System WebView: ya no hay flavors `gecko`/`chromium`, ni
 dependencias `org.mozilla.geckoview` o `androidx.webkit`. Desde `0.22.0`, además,
 `cefrium-sdk-core` **ya no arrastra Google Play services, Firebase ni ML Kit**.
@@ -11,8 +11,9 @@ El código usa solo la API pública `com.cefrium.*` (el CI rechaza `org.chromium
 `org.jni_zero.*` y `GEN_JNI`).
 
 Requisitos: **Android 10 (API 29)** como mínimo y **JDK 25** para compilar (`compileSdk 37.2`).
-Para el detalle de los cambios de la migración a `0.22.0` (respuesta al issue `#84`) y los
-límites que siguen abiertos en el SDK, consulta [`docs/CEFRIUM-0.22-MIGRACION-Y-LIMITES.md`](CEFRIUM-0.22-MIGRACION-Y-LIMITES.md).
+Para el detalle de la migración a `0.22.0` (respuesta al issue `#84`), consulta
+[`docs/CEFRIUM-0.22-MIGRACION-Y-LIMITES.md`](CEFRIUM-0.22-MIGRACION-Y-LIMITES.md); para `0.23.0`, las API que
+Nexo adopta y los límites que siguen abiertos, [`docs/CEFRIUM-0.23-MIGRACION.md`](CEFRIUM-0.23-MIGRACION.md).
 
 ## Cómo encaja
 
@@ -59,9 +60,9 @@ Cada pestaña (y el anfitrión oculto de IA `ShieldAiHost`) tiene un `PageChanne
   publica un evento (ajustes, órdenes de mini video y subtítulos, avisos del panel), el canal
   despierta inmediatamente a los callbacks en espera —incluidos los de iframes internos y del
   anfitrión oculto— sin usar temporizadores de 2–4 s ni llamadas `evaluateJavaScript("__nexoWake")`.
-  Como `QueryHandler` en Cefrium `0.22.0` todavía no expone `onQueryCanceled`, los callbacks
-  en espera se dedupan por clave de marco, se acotan (`MAX_WAITERS = 32`) y se liberan en
-  `reset()` y `dispose()`.
+  Desde Cefrium `0.23.0`, `QueryHandler.onQueryCanceled` suelta al momento la espera de un marco
+  que navega o desaparece (`PageChannel.cancel`); además, los callbacks en espera se dedupan por
+  clave de marco, se acotan (`MAX_WAITERS = 32`) y se liberan en `reset()` y `dispose()`.
 - `phantom-shim.js` no cambia: recibe el mismo puerto `__nexoShield`.
 
 El puente de Nexo es `assets/nexo/bridge/page-bridge.js` (mini video
@@ -80,7 +81,8 @@ Diagnóstico: Ajustes › tocar la versión muestra el estado del motor, el bloq
 `CefResumeBridge`, PhantomShield, subtítulos y los últimos eventos (`EngineDiagnostics`), con
 botón para copiarlo.
 
-Los scripts corren en el mundo de la página (Cefrium `0.22.0` todavía no tiene mundos aislados):
+Los scripts corren en el mundo de la página (Cefrium `0.23.0` solo ofrece mundos aislados a scripts de
+`document_start` registrados, que Nexo aún no usa):
 `cefrium-port.js` congela `globalThis.cefriumQuery` en `document_start` y el puente solo
 responde lo que cualquier página ya puede ver. Ajustes, estadísticas e IA solo se aceptan desde
 el panel, en su propio origen (`https://phantomshield.nexo.invalid`).
@@ -129,28 +131,29 @@ Igual o mejor:
   (y el título de `navigator.mediaSession`); pausa y reanudación las hace Chromium en el proceso
   del navegador, también con la página en segundo plano.
 - APK libre de dependencias de Google Play services, Firebase y ML Kit desde Cefrium `0.22.0`.
+- Cookies «Solo propias» decididas con el sitio de primer nivel que da el motor
+  (`onCanSendCookie` / `onCanSaveCookie` con `firstPartyUrl`, Cefrium `0.23.0`).
 
-Pendiente o condicionado por límites actuales de Cefrium `0.22.0` (ver detalle técnico completo en
-[`docs/CEFRIUM-0.22-MIGRACION-Y-LIMITES.md`](CEFRIUM-0.22-MIGRACION-Y-LIMITES.md)):
+Pendiente o condicionado por límites actuales de Cefrium `0.23.0` (ver detalle técnico completo en
+[`docs/CEFRIUM-0.23-MIGRACION.md`](CEFRIUM-0.23-MIGRACION.md)):
 
 1. **Extensiones de terceros (NXR)**: ya existen instalador CRX3, popups y reglas DNR estáticas de
-   bloqueo/excepción, pero siguen bloqueados por el SDK los **mundos V8 aislados**, las
-   **redirecciones/modificación de cabeceras** en `CefriumResourceInterceptor` y los
+   bloqueo/excepción, `upgradeScheme`, `redirect` y `modifyHeaders` de petición (con
+   `onBeforeSendRequest`, desde `0.23.0`). Faltan los **mundos V8 aislados** para NXR (el SDK solo los
+   ofrece a scripts registrados en `document_start`; requiere rediseñar la inyección) y los
    **Service Workers MV3**.
 2. **Proxy en pestañas normales o privadas**: el proxy de Chromium es del perfil, así que esas
    pestañas con ruta no se abren (nunca salen por conexión directa).
 3. **Retardo simulado, ubicación simulada y variación de huella** (antes, extensión `nexo_network`, retirada).
-4. **Modo nocturno en marcos internos**: `evaluateJavaScript` solo apunta al marco principal o al
-   marco con foco; no existe `evaluateJavaScript(frameId, script)`.
+4. **Modo nocturno en marcos internos**: `0.23.0` añade `evaluateJavaScriptInFrame(frameId, …)`, pero
+   Nexo aún no sigue los marcos con `CefriumFrameHandler` para usarlo.
 5. **Parcheador anti-bloqueo de PhantomShield** (la IA ya funciona desde 0.32.0).
-6. **Descargas resultado de un POST**: `DownloadItem` no expone método HTTP ni transferencia del
-   flujo de bytes al gestor externo de Nexo (las `blob:`/`data:` sí funcionan: Chromium las guarda
-   y pasan al gestor de Nexo).
-7. **Política de cookies «equilibrada»**: `onCanSendCookie` / `onCanSaveCookie` no reciben la URL
-   de primer nivel (top-level), lo que impide un filtro exacto de terceros para subrecursos y
-   service workers.
-8. **Retirada definitiva de `CefResumeBridge`**: instrumentado con contador `watchdog` en
-   `EngineDiagnostics` para verificar en dispositivo físico con `0.22.0` si ya puede eliminarse.
+6. **Descargas resultado de un POST**: desde `0.23.0`, `DownloadItem.getMethod()` permite no guardar
+   un enlace de origen que no se puede repetir, pero sigue sin haber transferencia del flujo de
+   bytes al gestor externo de Nexo (las `blob:`/`data:` sí funcionan: Chromium las guarda y pasan
+   al gestor de Nexo).
+7. **Retirada definitiva de `CefResumeBridge`**: instrumentado con contador `watchdog` en
+   `EngineDiagnostics` para verificar en dispositivo físico con `0.23.0` si ya puede eliminarse.
 
 ## Antes de publicar
 
