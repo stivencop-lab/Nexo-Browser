@@ -169,7 +169,7 @@ object NexoAiSheet {
         val headerRow = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(12f), dp(2f), dp(8f), dp(6f))
+            setPadding(dp(4f), dp(2f), dp(4f), dp(6f))
         }
         val sidebarBtn = ImageButton(activity).apply {
             setImageResource(R.drawable.ic_ai_sidebar)
@@ -187,7 +187,12 @@ object NexoAiSheet {
 
         val titleCol = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(8f), 0, dp(4f), 0)
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = dp(48f)
+            setPadding(dp(6f), 0, dp(4f), 0)
+            background = ThemeManager.ripple(activity, null, 12f)
+            isClickable = true
+            isFocusable = true
         }
         val headerTitle = TextView(activity).apply {
             text = "Nexo AI"
@@ -229,12 +234,12 @@ object NexoAiSheet {
             setOnClickListener { sheetHandle.dismissAnimated() }
         }
 
-        headerRow.addView(sidebarBtn, LinearLayout.LayoutParams(dp(44f), dp(48f)))
+        headerRow.addView(sidebarBtn, LinearLayout.LayoutParams(dp(48f), dp(48f)))
         headerRow.addView(brandBadge, LinearLayout.LayoutParams(dp(24f), dp(24f)))
         headerRow.addView(titleCol, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        headerRow.addView(newChatBtn, LinearLayout.LayoutParams(dp(42f), dp(48f)))
-        headerRow.addView(expandBtn, LinearLayout.LayoutParams(dp(42f), dp(48f)))
-        headerRow.addView(minimizeBtn, LinearLayout.LayoutParams(dp(42f), dp(48f)))
+        headerRow.addView(newChatBtn, LinearLayout.LayoutParams(dp(48f), dp(48f)))
+        headerRow.addView(expandBtn, LinearLayout.LayoutParams(dp(48f), dp(48f)))
+        headerRow.addView(minimizeBtn, LinearLayout.LayoutParams(dp(48f), dp(48f)))
         header.addView(headerRow)
 
         // Pestañas con línea inferior deslizante: Chat | Comparar | Ajustes (sin cajas grises).
@@ -433,6 +438,8 @@ object NexoAiSheet {
             }
         }
 
+        var refreshBannerAfterSave: () -> Unit = {}
+
         fun refreshSettingsForm() {
             settingsContainer.removeAllViews()
             buildSettingsForm(
@@ -442,6 +449,7 @@ object NexoAiSheet {
                 includeLogRow = true,
                 onSaved = {
                     refreshHeader()
+                    refreshBannerAfterSave()
                     renderScopeAndReasoning()
                     benchmarkView.refreshConfig()
                     activeTab = Tab.CHAT
@@ -519,6 +527,11 @@ object NexoAiSheet {
                 if (NexoAiController.snapshot().activeConversationId == submission.conversationId) scrollToBottom()
             }
 
+            val autoAgent = forceScope == null && scope == "page" && NexoAiAgent.shouldAutoActivateAgent(userTask)
+            if (autoAgent) {
+                scope = "agent"
+                renderScopeAndReasoning()
+            }
             val chosenScope = forceScope ?: scope
             val currentBinding = NexoAiPageAgent.currentActiveBinding()
 
@@ -705,6 +718,8 @@ object NexoAiSheet {
                 text = (if (inFlight) "● $countLbl…" else "$countLbl") + if (expanded) " ▴" else " ▾"
                 textSize = 12.5f
                 typeface = NexoUi.medium(activity)
+                gravity = Gravity.CENTER_VERTICAL
+                minHeight = dp(48f)
                 setTextColor(if (inFlight) (if (p.isMonochrome) p.text else p.accent) else p.muted)
                 setOnClickListener {
                     expanded = !expanded
@@ -719,10 +734,17 @@ object NexoAiSheet {
                     textSize = 11.5f
                     typeface = NexoUi.medium(activity)
                     setTextColor(p.onAccent)
-                    setPadding(dp(10f), dp(4f), dp(10f), dp(4f))
+                    gravity = Gravity.CENTER
+                    minHeight = dp(48f)
+                    minWidth = dp(48f)
+                    setPadding(dp(12f), 0, dp(12f), 0)
+                    val vInset = dp(10f)
                     background = ThemeManager.ripple(
                         activity,
-                        ThemeManager.rounded(activity, p.accent, NexoUi.Tokens.RADIUS_PILL),
+                        android.graphics.drawable.InsetDrawable(
+                            ThemeManager.rounded(activity, p.accent, NexoUi.Tokens.RADIUS_PILL),
+                            0, vInset, 0, vInset
+                        ),
                         NexoUi.Tokens.RADIUS_PILL
                     )
                     contentDescription = "Minimizar panel y ver al agente controlar el navegador en vivo"
@@ -1131,7 +1153,7 @@ object NexoAiSheet {
             } else false
         }
 
-        modelPill.setOnClickListener {
+        titleCol.setOnClickListener {
             activeTab = Tab.SETTINGS
             refreshSettingsForm()
             renderTabs()
@@ -1198,6 +1220,7 @@ object NexoAiSheet {
             promptField.setSelection(promptField.text.length)
         }
         renderSetupBanner()
+        refreshBannerAfterSave = { renderSetupBanner() }
         renderEmptyState()
         if (activeTab == Tab.SETTINGS) refreshSettingsForm()
         renderTabs()
@@ -1216,9 +1239,14 @@ object NexoAiSheet {
         bodyScroll = sheetHandle.scrollView
         // La web queda detrás desenfocada (blur-behind de la ventana) y escalada al 96 %.
         val webLayer = activity.findViewById<View>(android.R.id.content)
+        val syncWebLayerPivot = View.OnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+            v.pivotX = v.width / 2f
+            v.pivotY = v.height * 0.35f
+        }
         webLayer?.let {
             it.pivotX = it.width / 2f
             it.pivotY = it.height * 0.35f
+            it.addOnLayoutChangeListener(syncWebLayerPivot)
             com.nexo.browser.NexoMotion.spring(it, androidx.dynamicanimation.animation.DynamicAnimation.SCALE_X, 0.96f)
             com.nexo.browser.NexoMotion.spring(it, androidx.dynamicanimation.animation.DynamicAnimation.SCALE_Y, 0.96f)
         }
@@ -1235,6 +1263,7 @@ object NexoAiSheet {
         // CRÍTICO: Minimizar/cerrar el panel JAMÁS cancela consultas ni borra conversaciones.
         sheetHandle.dialog.setOnDismissListener {
             webLayer?.let {
+                it.removeOnLayoutChangeListener(syncWebLayerPivot)
                 com.nexo.browser.NexoMotion.spring(it, androidx.dynamicanimation.animation.DynamicAnimation.SCALE_X, 1f)
                 com.nexo.browser.NexoMotion.spring(it, androidx.dynamicanimation.animation.DynamicAnimation.SCALE_Y, 1f)
             }
@@ -1279,7 +1308,7 @@ object NexoAiSheet {
             typeface = NexoUi.mono(activity)
             fontFeatureSettings = "tnum"
             setTextColor(p.muted)
-            minHeight = NexoUi.dp(activity, 44f)
+            minHeight = NexoUi.dp(activity, 48f)
             gravity = Gravity.CENTER_VERTICAL
             fun bind() {
                 text = if (expanded) "$full ▴" else "$short ▾"
