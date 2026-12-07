@@ -173,7 +173,15 @@ object NxrExtensionPanel {
                 if (url.startsWith(baseUrl)) return false
                 if (request.isForMainFrame && UrlSafety.isWebUrl(url)) {
                     dialog.dismiss()
-                    TabManager.createTab(url)
+                    val active = TabManager.activeTab()
+                    TabManager.createTab(
+                        url = url,
+                        isPrivate = active?.isPrivate == true,
+                        activate = true,
+                        groupName = active?.groupName,
+                        burnerId = active?.burnerId,
+                        networkProfile = active?.networkProfile
+                    )
                 }
                 return true
             }
@@ -193,7 +201,15 @@ object NxrExtensionPanel {
                 runCatching { popup.close() }
                 if (userGesture && url != null && UrlSafety.isWebUrl(url)) {
                     dialog.dismiss()
-                    TabManager.createTab(url)
+                    val active = TabManager.activeTab()
+                    TabManager.createTab(
+                        url = url,
+                        isPrivate = active?.isPrivate == true,
+                        activate = true,
+                        groupName = active?.groupName,
+                        burnerId = active?.burnerId,
+                        networkProfile = active?.networkProfile
+                    )
                 }
                 return true
             }

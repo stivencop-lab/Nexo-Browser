@@ -26,13 +26,19 @@ function createNxrScope(config) {
   const baseUrl = (config && typeof config.baseUrl === 'string' && config.baseUrl) ? config.baseUrl.replace(/\/+$/, '') + '/' : ('nxr://' + extId + '/');
   const manifest = (config && config.manifest && typeof config.manifest === 'object') ? config.manifest : {};
   const messages = (config && config.messages && typeof config.messages === 'object') ? config.messages : {};
+  const frozen = (globalThis.__nexoIntrinsics && typeof globalThis.__nexoIntrinsics === 'object')
+    ? globalThis.__nexoIntrinsics
+    : null;
   const queryFn = (config && typeof config.query === 'function')
     ? config.query
-    : (typeof globalThis.cefriumQuery === 'function' ? globalThis.cefriumQuery : null);
-  const jsonStringify = JSON.stringify;
-  const jsonParse = JSON.parse;
-  const objectAssign = Object.assign;
-  const createNullObj = Object.create;
+    : (frozen && typeof frozen.query === 'function'
+      ? frozen.query
+      : (typeof globalThis.cefriumQuery === 'function' ? globalThis.cefriumQuery : null));
+  const jsonStringify = (frozen && typeof frozen.jsonStringify === 'function') ? frozen.jsonStringify : JSON.stringify;
+  const jsonParse = (frozen && typeof frozen.jsonParse === 'function') ? frozen.jsonParse : JSON.parse;
+  const objectAssign = (frozen && typeof frozen.objectAssign === 'function') ? frozen.objectAssign : Object.assign;
+  const createNullObj = (frozen && typeof frozen.createNullObj === 'function') ? frozen.createNullObj : Object.create;
+  const PromiseCtor = (frozen && typeof frozen.Promise === 'function') ? frozen.Promise : Promise;
   const MAX_ENVELOPE_CHARS = 32 * 1024;
   const isPanel = Boolean(config && config.panel);
   const NO_RECEIVER = 'Could not establish connection. Receiving end does not exist.';
@@ -48,7 +54,7 @@ function createNxrScope(config) {
   const reportedApis = new Set();
 
   function callNative(kind, payload) {
-    return new Promise(function(resolve, reject) {
+    return new PromiseCtor(function(resolve, reject) {
       if (!queryFn) {
         reject(new Error('Canal NXR no disponible.'));
         return;

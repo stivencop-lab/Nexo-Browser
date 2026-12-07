@@ -67,12 +67,33 @@ internal object NxrWebResources {
         }
     }
 
-    /** Comodines (asterisco) de `web_accessible_resources`, como `img/` + asterisco + `.png`. */
+    /** Comodines (asterisco) de `web_accessible_resources`, en tiempo lineal sin backtracking ReDoS. */
     internal fun globMatches(glob: String, path: String): Boolean {
         val g = glob.trim().trimStart('/')
         if (g.isEmpty()) return false
-        val regex = g.split('*').joinToString(".*") { Regex.escape(it) }
-        return Regex(regex).matches(path)
+        var gi = 0
+        var pi = 0
+        var star = -1
+        var match = 0
+        while (pi < path.length) {
+            when {
+                gi < g.length && g[gi] == '*' -> {
+                    star = gi++
+                    match = pi
+                }
+                gi < g.length && g[gi] == path[pi] -> {
+                    gi++
+                    pi++
+                }
+                star >= 0 -> {
+                    gi = star + 1
+                    pi = ++match
+                }
+                else -> return false
+            }
+        }
+        while (gi < g.length && g[gi] == '*') gi++
+        return gi == g.length
     }
 
     /** `Origin` (sin ruta) o `Referer` como URL web con ruta; null si no es http(s). */
@@ -168,6 +189,7 @@ internal object NxrWebResources {
                 .setContentLength(bytes.size.toLong())
                 .setHeader("Cache-Control", "no-store")
                 .setHeader("X-Content-Type-Options", "nosniff")
+                .setHeader("Content-Security-Policy", "default-src 'self'; script-src 'self'; object-src 'none'")
                 .setHeader("Access-Control-Allow-Origin", requesterOrigin)
                 .setHeader("Vary", "Origin, Referer")
                 .setHeader("Cross-Origin-Resource-Policy", "cross-origin")
