@@ -266,4 +266,96 @@ test('setMediaSpeed clamps playback rate to [0.5, 2.5] and handles missing media
   assert.equal(video.playbackRate, 0.5);
 });
 
+test('sanitizeUrl unwraps Google search redirect URLs and resolves relative YouTube links', () => {
+  const unwrapped = agent.sanitizeUrl(
+    'https://www.google.com/url?q=https://www.youtube.com/watch%3Fv%3DCr8K88UcO0s&sa=U&token=leak'
+  );
+  assert.equal(unwrapped, 'https://www.youtube.com/watch?v=Cr8K88UcO0s');
+
+  const resolved = agent.sanitizeUrl('/watch?v=dQw4w9WgXcQ', 'https://m.youtube.com/results?search_query=test');
+  assert.equal(resolved, 'https://m.youtube.com/watch?v=dQw4w9WgXcQ');
+});
+
+test('extractSafeSnapshot prioritizes YouTube video results over 45+ nav buttons and reports media state', () => {
+  const navButtons = [];
+  for (let i = 0; i < 45; i++) {
+    navButtons.push(makeElement('button', { type: 'button' }, [makeText('Filtro ' + i)]));
+  }
+  const header = makeElement('header', {}, navButtons);
+  let clickedVideo = false;
+  const ytLink = makeElement('a', { href: '/watch?v=abc123XYZ99' }, [makeText('Artista Demo - Canción Oficial')]);
+  ytLink.click = () => { clickedVideo = true; };
+  const main = makeElement('main', {}, [ytLink]);
+  const video = makeElement('video', {});
+  video.paused = true;
+  video.muted = false;
+  video.currentTime = 0;
+  video.duration = 215;
+  const body = makeElement('body', {}, [header, main, video]);
+  const doc = {
+    title: 'Artista Demo - YouTube',
+    location: { href: 'https://m.youtube.com/results?search_query=artista+demo' },
+    body,
+    querySelectorAll: (sel) => body.querySelectorAll(sel)
+  };
+  const win = { getSelection: () => ({ toString: () => '' }) };
+
+  const snap = agent.extractSafeSnapshot(doc, win, 4000);
+  const videoRef = snap.interactives.find(i => i.href.includes('/watch?v=abc123XYZ99'));
+  assert.ok(videoRef, 'YouTube video link must not be crowded out by 45 header buttons');
+  assert.equal(videoRef.ref, 'e1');
+  assert.equal(snap.media.count, 1);
+  assert.equal(snap.media.paused, true);
+  assert.equal(snap.media.duration, 215);
+
+  // Re-cargar el script en el mismo contexto global debe conservar indexedRefs (e1 sigue funcionando)
+  const vm = require('node:vm');
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const src = fs.readFileSync(path.join(__dirname, '../../main/assets/nexo/ai-page-agent.js'), 'utf8');
+  const sandbox = { URL, Map, Set, Object, String, Number, Boolean, isFinite, Math, Array };
+  sandbox.globalThis = sandbox;
+  vm.runInNewContext(src, sandbox);
+  const snap2 = sandbox.__nexoAiPageAgent.extractSafeSnapshot(doc, win, 4000);
+  assert.equal(snap2.interactives[0].ref, 'e1');
+  // Re-inyectar el script antes de clickElement (como hace evaluateJsonInMainFrame)
+  vm.runInNewContext(src, sandbox);
+  const clickRes = sandbox.__nexoAiPageAgent.clickElement(doc, win, 'e1');
+  assert.equal(clickRes.ok, true);
+  assert.equal(clickedVideo, true);
+  assert.equal(clickRes.href, 'https://m.youtube.com/watch?v=abc123XYZ99');
+});
+
+test('controlMedia plays/pauses/seeks video elements and reports missing media honestly', () => {
+  const emptyDoc = { querySelectorAll: () => [], querySelector: () => null };
+  const none = agent.controlMedia(emptyDoc, {}, 'play');
+  assert.equal(none.ok, false);
+  assert.equal(none.found, false);
+
+  const video = {
+    tagName: 'VIDEO',
+    paused: true,
+    muted: true,
+    currentTime: 10,
+    play() { this.paused = false; return Promise.resolve(); },
+    pause() { this.paused = true; }
+  };
+  const doc = { querySelectorAll: () => [video], querySelector: () => null };
+
+  const played = agent.controlMedia(doc, {}, 'play');
+  assert.equal(played.ok, true);
+  assert.equal(played.found, true);
+  assert.equal(played.playing, true);
+  assert.equal(video.muted, false);
+
+  const fwd = agent.controlMedia(doc, {}, 'seek_forward');
+  assert.equal(fwd.ok, true);
+  assert.equal(video.currentTime, 20);
+
+  const paused = agent.controlMedia(doc, {}, 'pause');
+  assert.equal(paused.ok, true);
+  assert.equal(paused.playing, false);
+});
+
+
 
