@@ -313,7 +313,7 @@ object NexoUi {
             setOnClickListener { edit.setText("") }
         }
         container.addView(edit, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        container.addView(clearBtn, LinearLayout.LayoutParams(dp(activity, 40f), dp(activity, 40f)))
+        container.addView(clearBtn, LinearLayout.LayoutParams(dp(activity, 48f), dp(activity, 48f)))
         return container to edit
     }
 
@@ -403,10 +403,11 @@ object NexoUi {
     fun <T> segmented(activity: Activity, options: List<Pair<T, String>>, selected: T, mono: Boolean = false, onSelect: (T) -> Unit): LinearLayout {
         val p = ThemeManager.palette(activity)
         val pad = 4f
+        val vInset = dp(activity, pad)
         return LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             background = ThemeManager.rounded(activity, if (p.isDark) p.surfaceContainerHigh else p.surfaceContainer, Tokens.RADIUS_CONTROL)
-            setPadding(dp(activity, pad), dp(activity, pad), dp(activity, pad), dp(activity, pad))
+            setPadding(dp(activity, pad), 0, dp(activity, pad), 0)
             options.forEach { (value, label) ->
                 val active = value == selected
                 addView(TextView(activity).apply {
@@ -418,16 +419,19 @@ object NexoUi {
                     typeface = if (mono) mono(activity) else medium(activity)
                     if (mono) fontFeatureSettings = "tnum"
                     setTextColor(if (active) p.text else p.muted)
-                    minHeight = dp(activity, 40f)
-                    background = if (active) ThemeManager.rounded(activity, if (p.isDark) p.background else p.surface, Tokens.inner(Tokens.RADIUS_CONTROL, pad))
-                        else ThemeManager.ripple(activity, null, Tokens.inner(Tokens.RADIUS_CONTROL, pad))
+                    minHeight = dp(activity, 48f)
+                    val innerR = Tokens.inner(Tokens.RADIUS_CONTROL, pad)
+                    val activePill = InsetDrawable(
+                        ThemeManager.rounded(activity, if (p.isDark) p.background else p.surface, innerR),
+                        0, vInset, 0, vInset
+                    )
+                    background = if (active) activePill else ThemeManager.ripple(activity, null, innerR)
                     if (active && !p.isDark) NexoGlass.paperShadow(this, p)
                     isSelected = active
                     contentDescription = label + if (active) " (seleccionado)" else ""
                     setOnClickListener { if (!active) onSelect(value) }
-                }, LinearLayout.LayoutParams(0, dp(activity, 40f), 1f))
+                }, LinearLayout.LayoutParams(0, dp(activity, 48f), 1f))
             }
-            // Pista de 48dp: 40 de segmento + 2×4 de padding.
             minimumHeight = dp(activity, 48f)
         }
     }
@@ -458,7 +462,8 @@ object NexoUi {
                     textSize = 15f
                     typeface = medium(activity)
                     gravity = Gravity.CENTER
-                    minHeight = dp(activity, 44f)
+                    minHeight = dp(activity, 48f)
+                    minWidth = dp(activity, 48f)
                     setPadding(dp(activity, if (index == 0) 0f else 10f), 0, dp(activity, 10f), 0)
                     background = ThemeManager.ripple(activity, null, 12f)
                     setOnClickListener { select(value, animate = true); onSelect(value) }

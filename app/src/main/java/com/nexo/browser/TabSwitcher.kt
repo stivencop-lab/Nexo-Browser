@@ -842,7 +842,7 @@ private class TabCardAdapter(
             background = ThemeManager.ripple(activity, null, NexoUi.Tokens.RADIUS_PILL)
             imageTintList = ColorStateList.valueOf(p.muted)
         }
-        header.addView(close, LinearLayout.LayoutParams(dp(44f), dp(44f)))
+        header.addView(close, LinearLayout.LayoutParams(dp(48f), dp(48f)))
 
         // Ranura superior (Compacta / Lista) e inferior sobre el degradado (Cuadrícula).
         val headerTop = FrameLayout(activity)

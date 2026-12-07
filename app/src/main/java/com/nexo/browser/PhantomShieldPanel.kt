@@ -210,12 +210,6 @@ object PhantomShieldPanel {
                 } else keyCode == android.view.KeyEvent.KEYCODE_BACK && event.action == android.view.KeyEvent.ACTION_DOWN &&
                     runCatching { web.canGoBack() }.getOrDefault(false)
             }
-            setOnDismissListener {
-                PhantomShield.detachPanel()
-                if (currentBrowser === web) currentBrowser = null
-                runCatching { web.stopLoading(); web.close() }
-                if (current === this) current = null
-            }
         }
         WindowPrivacy.inherit(dialog.window, activity.window)
         androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(sheet) { _, insets ->
@@ -224,11 +218,38 @@ object PhantomShieldPanel {
             sheet.setPadding(safe.left, 0, safe.right, bottom)
             androidx.core.view.WindowInsetsCompat.CONSUMED
         }
+        val hostDecor = activity.window.decorView
+        fun computePanelBounds(): Pair<Int, Int> {
+            val metrics = activity.resources.displayMetrics
+            val hostW = hostDecor.width.takeIf { it > 0 } ?: metrics.widthPixels
+            val hostH = hostDecor.height.takeIf { it > 0 } ?: metrics.heightPixels
+            return minOf(hostW, dp(UiLayout.SHEET_MAX_DP.toFloat())) to minOf((hostH * 0.85f).toInt(), dp(720f))
+        }
+        var lastW = hostDecor.width
+        var lastH = hostDecor.height
+        val resizeListener = View.OnLayoutChangeListener { _, l, t, r, b, _, _, _, _ ->
+            val w = r - l
+            val h = b - t
+            if (w <= 0 || h <= 0 || (w == lastW && h == lastH)) return@OnLayoutChangeListener
+            lastW = w
+            lastH = h
+            if (dialog.isShowing) {
+                val (sw, sh) = computePanelBounds()
+                dialog.window?.setLayout(sw, sh)
+                androidx.core.view.ViewCompat.requestApplyInsets(sheet)
+            }
+        }
+        dialog.setOnDismissListener {
+            hostDecor.removeOnLayoutChangeListener(resizeListener)
+            PhantomShield.detachPanel()
+            if (currentBrowser === web) currentBrowser = null
+            runCatching { web.stopLoading(); web.close() }
+            if (current === dialog) current = null
+        }
+        hostDecor.addOnLayoutChangeListener(resizeListener)
         current = dialog
         currentBrowser = web
-        val metrics = activity.resources.displayMetrics
-        val sheetWidth = minOf(metrics.widthPixels, dp(UiLayout.SHEET_MAX_DP.toFloat()))
-        val sheetHeight = minOf((metrics.heightPixels * 0.85f).toInt(), dp(720f))
+        val (sheetWidth, sheetHeight) = computePanelBounds()
         dialog.show()
         dialog.window?.apply {
             setLayout(sheetWidth, sheetHeight)

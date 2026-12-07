@@ -190,4 +190,129 @@ class NexoAiRichAndAgentTest {
         assertFalse(NexoAiAgent.isVisualBrowserTool("list_tabs"))
         assertFalse(NexoAiAgent.isVisualBrowserTool("search_history"))
     }
+
+    @Test
+    fun agentResolvesSiteSearchUrlsAutoIntentAndJsonFallback() {
+        assertEquals(
+            "https://m.youtube.com/results?search_query=Daft%20Punk%20Instant%20Crush",
+            NexoAiAgent.resolveSiteSearchUrl("Daft Punk Instant Crush", "youtube", desktopMode = false)
+        )
+        assertEquals(
+            "https://www.youtube.com/results?search_query=Daft%20Punk%20Instant%20Crush",
+            NexoAiAgent.resolveSiteSearchUrl("Daft Punk Instant Crush", "youtube", desktopMode = true)
+        )
+        assertEquals(
+            "https://m.youtube.com/results?search_query=Bad%20Bunny",
+            NexoAiAgent.resolveSiteSearchUrl("site:youtube.com Bad Bunny", "", desktopMode = false)
+        )
+        assertEquals(
+            "https://es.wikipedia.org/w/index.php?search=Chromium",
+            NexoAiAgent.resolveSiteSearchUrl("Chromium", "wikipedia")
+        )
+        assertNull(NexoAiAgent.resolveSiteSearchUrl("clima hoy", ""))
+
+        // Auto-activación de agente para órdenes explícitas de acción, nunca para consultas pasivas
+        assertTrue(NexoAiAgent.shouldAutoActivateAgent("busca una canción de Soda Stereo en YouTube y reprodúcela"))
+        assertTrue(NexoAiAgent.shouldAutoActivateAgent("pon la canción Bohemio en YouTube"))
+        assertTrue(NexoAiAgent.shouldAutoActivateAgent("sube el volumen"))
+        assertTrue(NexoAiAgent.shouldAutoActivateAgent("cambia a modo oscuro"))
+        assertFalse(NexoAiAgent.shouldAutoActivateAgent("resume esta página en 3 viñetas"))
+        assertFalse(NexoAiAgent.shouldAutoActivateAgent("explica qué es HTTP/3"))
+        assertFalse(NexoAiAgent.shouldAutoActivateAgent("traduce este artículo al español"))
+
+        // Parseo tolerante a ```json con tool en allowlist y rechazo de herramientas prohibidas
+        val jsonFallback = NexoAiAgent.parseToolCall(
+            "```json\n{\"tool\":\"web_search\",\"reason\":\"Buscar en YouTube\",\"args\":{\"query\":\"Soda Stereo\",\"site\":\"youtube\"}}\n```"
+        )
+        assertNotNull(jsonFallback)
+        assertEquals("web_search", jsonFallback!!.tool)
+        assertEquals("youtube", jsonFallback.args["site"])
+        assertNull(NexoAiAgent.parseToolCall("```json\n{\"tool\":\"execute_js\",\"args\":{\"code\":\"1\"}}\n```"))
+        assertNull(NexoAiAgent.parseToolCall("```json\n{\"foo\":\"bar\"}\n```"))
+
+        // long_agent debe conservar interactivos y estado del reproductor
+        val snap = NexoAiPageAgent.PageSnapshot(
+            title = "YouTube",
+            url = "https://m.youtube.com/watch?v=abc123",
+            selection = "",
+            headings = emptyList(),
+            links = emptyList(),
+            tables = emptyList(),
+            forms = emptyList(),
+            text = "Video musical",
+            interactives = listOf(
+                NexoAiPageAgent.PageSnapshot.InteractiveElement("e1", "a", "Canción Oficial", "https://m.youtube.com/watch?v=abc123")
+            ),
+            scrollPercent = 10,
+            media = NexoAiPageAgent.PageSnapshot.MediaState(1, "video", playing = false, paused = true, muted = false, currentTime = 0, duration = 200)
+        )
+        val longCtx = snap.toContextText("long_agent")
+        assertTrue(longCtx.contains("[e1]"))
+        assertTrue(longCtx.contains("Reproductor en página: <video> pausado (0s / 200s)"))
+    }
+
+    @Test
+    fun agentCompletesMultiStepYoutubeSearchOpenAndPlayFlow() {
+        val tempFile = java.io.File.createTempFile("nexo_ai_yt_", ".json")
+        tempFile.deleteOnExit()
+        val executedTools = mutableListOf<Pair<String, Map<String, String>>>()
+        val receivedPrompts = mutableListOf<String>()
+        var turn = 0
+
+        NexoAiController.initializeForTest(
+            storageFile = tempFile,
+            testAgentTransport = NexoAiController.Transport { _, _, task, _, _, _, _, _, _ ->
+                receivedPrompts += task
+                turn++
+                val reply = when (turn) {
+                    1 -> "```nexo-tool\n{\"tool\":\"web_search\",\"reason\":\"Buscar en YouTube\",\"args\":{\"query\":\"Soda Stereo De Musica Ligera\",\"site\":\"youtube\"}}\n```"
+                    2 -> "```nexo-tool\n{\"tool\":\"click_element\",\"reason\":\"Abrir primer video\",\"args\":{\"target\":\"e1\"}}\n```"
+                    3 -> "```nexo-tool\n{\"tool\":\"media_control\",\"reason\":\"Reproducir video\",\"args\":{\"action\":\"play\"}}\n```"
+                    else -> "Listo, ya está reproduciendo **De Música Ligera** de Soda Stereo en YouTube."
+                }
+                Result.success(NexoAiClient.AiResponse(text = reply, usage = null))
+            }
+        )
+
+        val executor = NexoAiAgent.ToolExecutor { call ->
+            executedTools += call.tool to call.args
+            when (call.tool) {
+                "web_search" -> NexoAiAgent.ToolOutcome(
+                    ok = true,
+                    summary = "Buscado en youtube: «Soda Stereo»",
+                    observation = "Título: Soda Stereo - YouTube\nURL saneada: https://m.youtube.com/results?search_query=Soda+Stereo\nElementos interactivos visibles (1):\n  [e1] <a> Soda Stereo - De Música Ligera -> https://m.youtube.com/watch?v=IibXYWSBpZw"
+                )
+                "click_element" -> NexoAiAgent.ToolOutcome(
+                    ok = true,
+                    summary = "Pulsado: Soda Stereo - De Música Ligera",
+                    observation = "Título: Soda Stereo - De Música Ligera - YouTube\nURL saneada: https://m.youtube.com/watch?v=IibXYWSBpZw\nReproductor en página: <video> pausado (0s / 212s)"
+                )
+                "media_control" -> NexoAiAgent.ToolOutcome(
+                    ok = true,
+                    summary = "Reproducción iniciada",
+                    observation = "Reproducción iniciada en Soda Stereo - De Música Ligera (found=true, playing=true, muted=false)."
+                )
+                else -> NexoAiAgent.ToolOutcome(false, "Inesperada", "Inesperada")
+            }
+        }
+
+        val settings = NexoAiConfig.Settings(enabled = true, consentAccepted = true, provider = "openai", model = "gpt-4.1-mini")
+        NexoAiController.sendAgentPrompt(
+            settings = settings,
+            apiKey = "sk-test",
+            userTask = "Busca una canción de Soda Stereo en YouTube y reprodúcela",
+            initialContext = "Pestaña actual en Inicio de Nexo.",
+            toolExecutor = executor
+        )
+
+        assertEquals(listOf("web_search", "click_element", "media_control"), executedTools.map { it.first })
+        assertEquals("youtube", executedTools[0].second["site"])
+        assertEquals("e1", executedTools[1].second["target"])
+        assertEquals("play", executedTools[2].second["action"])
+        assertTrue(receivedPrompts[1].contains("Objetivo original del usuario: Busca una canción de Soda Stereo en YouTube y reprodúcela"))
+        val finalMsg = NexoAiController.snapshot().activeConversation!!.messages.last()
+        assertEquals(NexoAiModels.MessageStatus.COMPLETED, finalMsg.status)
+        assertEquals(3, finalMsg.agentSteps.size)
+        assertTrue(finalMsg.text.contains("reproduciendo"))
+    }
 }

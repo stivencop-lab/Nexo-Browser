@@ -263,12 +263,6 @@ object NxrExtensionPanel {
             setTitle(title)
             setCanceledOnTouchOutside(true)
             setContentView(sheet)
-            setOnDismissListener {
-                NxrRuntime.unregisterPanelReceiver(safeId, panelToken)
-                NxrRuntime.revokePanelToken(panelToken)
-                runCatching { web.stopLoading(); web.close() }
-                if (currentDialog === this) currentDialog = null
-            }
         }
         WindowPrivacy.inherit(dialog.window, activity.window)
         androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(sheet) { _, insets ->
@@ -278,10 +272,37 @@ object NxrExtensionPanel {
             sheet.setPadding(safe.left + touchPadding, 0, safe.right + touchPadding, bottom + touchPadding)
             androidx.core.view.WindowInsetsCompat.CONSUMED
         }
+        val hostDecor = activity.window.decorView
+        fun computePanelBounds(): Pair<Int, Int> {
+            val metrics = activity.resources.displayMetrics
+            val hostW = hostDecor.width.takeIf { it > 0 } ?: metrics.widthPixels
+            val hostH = hostDecor.height.takeIf { it > 0 } ?: metrics.heightPixels
+            return minOf(hostW, dp(UiLayout.SHEET_MAX_DP.toFloat())) to minOf((hostH * 0.84f).toInt(), dp(680f))
+        }
+        var lastW = hostDecor.width
+        var lastH = hostDecor.height
+        val resizeListener = View.OnLayoutChangeListener { _, l, t, r, b, _, _, _, _ ->
+            val w = r - l
+            val h = b - t
+            if (w <= 0 || h <= 0 || (w == lastW && h == lastH)) return@OnLayoutChangeListener
+            lastW = w
+            lastH = h
+            if (dialog.isShowing) {
+                val (sw, sh) = computePanelBounds()
+                dialog.window?.setLayout(sw, sh)
+                androidx.core.view.ViewCompat.requestApplyInsets(sheet)
+            }
+        }
+        dialog.setOnDismissListener {
+            hostDecor.removeOnLayoutChangeListener(resizeListener)
+            NxrRuntime.unregisterPanelReceiver(safeId, panelToken)
+            NxrRuntime.revokePanelToken(panelToken)
+            runCatching { web.stopLoading(); web.close() }
+            if (currentDialog === dialog) currentDialog = null
+        }
+        hostDecor.addOnLayoutChangeListener(resizeListener)
         currentDialog = dialog
-        val metrics = activity.resources.displayMetrics
-        val sheetWidth = minOf(metrics.widthPixels, dp(UiLayout.SHEET_MAX_DP.toFloat()))
-        val sheetHeight = minOf((metrics.heightPixels * 0.84f).toInt(), dp(680f))
+        val (sheetWidth, sheetHeight) = computePanelBounds()
         dialog.show()
         dialog.window?.apply {
             setLayout(sheetWidth, sheetHeight)

@@ -101,7 +101,7 @@ class NexoAiPillView @JvmOverloads constructor(
         addView(apertureView, LayoutParams(dp(16f), dp(16f)))
         addView(labelView, LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         addView(bars, LayoutParams(dp(16f), dp(12f)).apply { marginStart = dp(4f); marginEnd = dp(2f) })
-        addView(dismissBtn, LayoutParams(dp(40f), dp(44f)))
+        addView(dismissBtn, LayoutParams(dp(48f), dp(48f)))
 
         setOnClickListener { NexoMotion.pulse(this, 0.96f); onRestore() }
         visibility = GONE

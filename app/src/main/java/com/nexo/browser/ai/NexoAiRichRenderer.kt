@@ -354,11 +354,16 @@ object NexoAiRichRenderer {
             typeface = NexoUi.medium(activity)
             setTextColor(p.text)
             gravity = Gravity.CENTER
-            minHeight = dp(32f)
-            setPadding(dp(10f), dp(4f), dp(10f), dp(4f))
+            minHeight = dp(48f)
+            minWidth = dp(48f)
+            setPadding(dp(12f), 0, dp(12f), 0)
+            val vInset = dp(8f)
             background = ThemeManager.ripple(
                 activity,
-                ThemeManager.rounded(activity, ColorUtils.setAlphaComponent(p.text, if (p.isDark) 20 else 12), NexoUi.Tokens.RADIUS_PILL),
+                android.graphics.drawable.InsetDrawable(
+                    ThemeManager.rounded(activity, ColorUtils.setAlphaComponent(p.text, if (p.isDark) 20 else 12), NexoUi.Tokens.RADIUS_PILL),
+                    0, vInset, 0, vInset
+                ),
                 NexoUi.Tokens.RADIUS_PILL
             )
             setOnClickListener {

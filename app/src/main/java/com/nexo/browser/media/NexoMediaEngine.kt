@@ -952,7 +952,7 @@ object NexoMediaEngine {
                 isFocusable = true
                 setOnClickListener { onExitPlayer() }
             }
-            topBar.addView(backBtn, LinearLayout.LayoutParams(dp(44f), dp(44f)))
+            topBar.addView(backBtn, LinearLayout.LayoutParams(dp(48f), dp(48f)))
 
             val titleCol = LinearLayout(activity).apply {
                 orientation = LinearLayout.VERTICAL
@@ -984,8 +984,8 @@ object NexoMediaEngine {
                 textSize = 12.5f
                 typeface = NexoUi.semiBold(activity)
                 gravity = Gravity.CENTER
-                minWidth = dp(40f)
-                minHeight = dp(40f)
+                minWidth = dp(48f)
+                minHeight = dp(48f)
                 setPadding(dp(10f), 0, dp(10f), 0)
                 background = pillRipple(radiusDp = 18f)
                 setOnClickListener {
@@ -1028,12 +1028,12 @@ object NexoMediaEngine {
                 if (!locked) onOpenPanel()
             }
             topActions.addView(cCcBtn)
-            topActions.addView(cPipBtn, LinearLayout.LayoutParams(dp(40f), dp(40f)))
+            topActions.addView(cPipBtn, LinearLayout.LayoutParams(dp(48f), dp(48f)))
             topActions.addView(cSpeedBtn)
             topActions.addView(cFitBtn)
             topActions.addView(cRotateBtn)
-            topActions.addView(cLockBtn, LinearLayout.LayoutParams(dp(40f), dp(40f)))
-            topActions.addView(cMoreBtn, LinearLayout.LayoutParams(dp(40f), dp(40f)))
+            topActions.addView(cLockBtn, LinearLayout.LayoutParams(dp(48f), dp(48f)))
+            topActions.addView(cMoreBtn, LinearLayout.LayoutParams(dp(48f), dp(48f)))
             topActionsScroll.addView(topActions)
             topBar.addView(topActionsScroll, LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
@@ -1097,7 +1097,7 @@ object NexoMediaEngine {
                 }
             }
             bottomBar.addView(barSeek, LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(42f)
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(48f)
             ))
 
             val metaRow = LinearLayout(activity).apply {
@@ -1126,12 +1126,12 @@ object NexoMediaEngine {
                 background = pillRipple(fill = 0x4D101218, stroke = 0x2EFFFFFF, radiusDp = 16f)
             }
 
-            metaRow.addView(muteControl, LinearLayout.LayoutParams(dp(42f), dp(40f)))
+            metaRow.addView(muteControl, LinearLayout.LayoutParams(dp(48f), dp(48f)))
             metaRow.addView(loopControl, LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, dp(38f)
+                LinearLayout.LayoutParams.WRAP_CONTENT, dp(48f)
             ).apply { marginStart = dp(4f) })
             metaRow.addView(webSwitchBtn, LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, dp(38f)
+                LinearLayout.LayoutParams.WRAP_CONTENT, dp(48f)
             ).apply { marginStart = dp(6f) })
 
             bottomBar.addView(metaRow, LinearLayout.LayoutParams(
@@ -1159,8 +1159,8 @@ object NexoMediaEngine {
                 textSize = 12.5f
                 typeface = if (accentPill) NexoUi.semiBold(activity) else NexoUi.medium(activity)
                 gravity = Gravity.CENTER
-                minWidth = dp(46f)
-                minHeight = dp(42f)
+                minWidth = dp(48f)
+                minHeight = dp(48f)
                 setPadding(dp(12f), 0, dp(12f), 0)
                 background = if (accentPill) {
                     pillRipple(
@@ -1247,6 +1247,12 @@ object NexoMediaEngine {
                 safeRight = bars.right
                 applySafeInsets()
                 insets
+            }
+            root.addOnLayoutChangeListener { _, l, t, r, b, oldL, oldT, oldR, oldB ->
+                if ((r - l) != (oldR - oldL) || (b - t) != (oldB - oldT)) {
+                    applySafeInsets()
+                    onControlsChanged()
+                }
             }
 
             // Colocar justo debajo de captionView para que los subtítulos en vivo queden nítidos encima.
@@ -1852,13 +1858,17 @@ object NexoMediaEngine {
         }
 
         private fun rotate() {
+            if (activity.isInMultiWindowMode) {
+                showHud("Rotación gestionada por pantalla dividida")
+                return
+            }
             if (savedOrientation == null) savedOrientation = activity.requestedOrientation
             val landscape = activity.resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
             activity.requestedOrientation = if (landscape) ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         }
 
         private fun autoRotate() {
-            if (!MediaSitePrefs.autoRotate(activity)) return
+            if (activity.isInMultiWindowMode || !MediaSitePrefs.autoRotate(activity)) return
             val tab = TabManager.activeTab() ?: return
             val (w, h) = BrowserMediaController.videoAspect(tab.id)
             if (w <= 0 || h <= 0) return

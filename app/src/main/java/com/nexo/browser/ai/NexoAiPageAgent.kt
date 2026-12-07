@@ -38,7 +38,8 @@ object NexoAiPageAgent {
     private const val AGENT_ASSET = "nexo/ai-page-agent.js"
     private const val SNAPSHOT_TIMEOUT_MS = 2500L
     private const val TOOL_EVAL_TIMEOUT_MS = 3200L
-    private const val NAV_SETTLE_MAX_MS = 3800L
+    private const val NAV_SETTLE_MAX_MS = 7500L
+    private const val CLICK_SETTLE_MAX_MS = 4500L
     private const val MAX_LIVE_COMPARE_TABS = 4
 
     data class PageSnapshot(
@@ -52,9 +53,19 @@ object NexoAiPageAgent {
         val text: String,
         val binding: NexoAiModels.PageBinding? = null,
         val interactives: List<InteractiveElement> = emptyList(),
-        val scrollPercent: Int = 0
+        val scrollPercent: Int = 0,
+        val media: MediaState? = null
     ) {
         data class FormField(val name: String, val type: String, val placeholder: String)
+        data class MediaState(
+            val count: Int,
+            val tag: String,
+            val playing: Boolean,
+            val paused: Boolean,
+            val muted: Boolean,
+            val currentTime: Int,
+            val duration: Int
+        )
         data class InteractiveElement(
             val ref: String,
             val tag: String,
@@ -64,10 +75,20 @@ object NexoAiPageAgent {
         )
 
         fun toContextText(scope: String): String = buildString {
+            val isAgentScope = scope == "agent" || scope == "long_agent"
             appendLine("Título: $title")
             if (url.isNotBlank()) appendLine("URL saneada: $url")
-            if (scope == "agent") {
+            if (isAgentScope) {
                 appendLine("Posición de scroll: $scrollPercent%")
+                media?.let { m ->
+                    val stateLabel = when {
+                        m.playing && m.muted -> "reproduciéndose (silenciado)"
+                        m.playing -> "reproduciéndose"
+                        else -> "pausado"
+                    }
+                    val durLabel = if (m.duration > 0) " (${m.currentTime}s / ${m.duration}s)" else ""
+                    appendLine("Reproductor en página: <${m.tag}> $stateLabel$durLabel (total: ${m.count})")
+                }
             }
             if (scope == "selection") {
                 appendLine("Texto seleccionado:")
@@ -77,8 +98,20 @@ object NexoAiPageAgent {
             if (selection.isNotBlank()) {
                 appendLine("Selección activa: $selection")
             }
+            if (isAgentScope && interactives.isNotEmpty()) {
+                appendLine("Elementos interactivos visibles (${interactives.size}):")
+                interactives.take(45).forEach { el ->
+                    val extra = when {
+                        el.href.isNotBlank() -> " -> ${el.href.take(180)}"
+                        el.fieldName.isNotBlank() -> " [campo: ${el.fieldName}]"
+                        else -> ""
+                    }
+                    appendLine("  [${el.ref}] <${el.tag}> ${el.text}$extra")
+                }
+            }
             if (headings.isNotEmpty()) {
-                appendLine("Encabezados: ${headings.joinToString(" | ")}")
+                val hLimit = if (isAgentScope) 8 else 20
+                appendLine("Encabezados: ${headings.take(hLimit).joinToString(" | ")}")
             }
             if (tables.isNotEmpty()) {
                 appendLine("Tablas detectadas (${tables.size}):")
@@ -87,22 +120,11 @@ object NexoAiPageAgent {
                     rows.forEach { row -> appendLine("  " + row.joinToString(" | ")) }
                 }
             }
-            if (scope == "agent" && interactives.isNotEmpty()) {
-                appendLine("Elementos interactivos visibles (${interactives.size}):")
-                interactives.take(30).forEach { el ->
-                    val extra = when {
-                        el.href.isNotBlank() -> " -> ${el.href.take(90)}"
-                        el.fieldName.isNotBlank() -> " [campo: ${el.fieldName}]"
-                        else -> ""
-                    }
-                    appendLine("  [${el.ref}] <${el.tag}> ${el.text}$extra")
-                }
-            }
             if (forms.isNotEmpty()) {
                 appendLine("Campos de formulario no sensibles (${forms.size}):")
                 forms.forEach { f -> appendLine("  - ${f.name.ifBlank { "(sin nombre)" }} [${f.type}] ${f.placeholder}") }
             }
-            if (links.isNotEmpty() && scope != "agent") {
+            if (links.isNotEmpty() && !isAgentScope) {
                 appendLine("Enlaces destacados:")
                 links.take(12).forEach { (label, href) -> appendLine("  - $label -> $href") }
             }
@@ -171,7 +193,7 @@ object NexoAiPageAgent {
     private fun buildExtractScript(source: String, boundedChars: Int): String = """
         (function(){
           try {
-            $source
+            if (!window.__nexoAiPageAgent) { $source }
             var snap = window.__nexoAiPageAgent
               ? window.__nexoAiPageAgent.extractSafeSnapshot(document, window, $boundedChars)
               : null;
@@ -310,6 +332,17 @@ object NexoAiPageAgent {
             }
         }
         val scrollPercent = json.optJSONObject("scroll")?.optInt("percent", 0)?.coerceIn(0, 100) ?: 0
+        val media = json.optJSONObject("media")?.let { m ->
+            PageSnapshot.MediaState(
+                count = m.optInt("count", 1).coerceAtLeast(1),
+                tag = m.optString("tag", "video").ifBlank { "video" },
+                playing = m.optBoolean("playing", false),
+                paused = m.optBoolean("paused", true),
+                muted = m.optBoolean("muted", false),
+                currentTime = m.optInt("currentTime", 0).coerceAtLeast(0),
+                duration = m.optInt("duration", 0).coerceAtLeast(0)
+            )
+        }
         return PageSnapshot(
             title = json.optString("title"),
             url = json.optString("url"),
@@ -320,7 +353,8 @@ object NexoAiPageAgent {
             forms = forms,
             text = json.optString("text"),
             interactives = interactives,
-            scrollPercent = scrollPercent
+            scrollPercent = scrollPercent,
+            media = media
         )
     }
 
@@ -429,17 +463,50 @@ object NexoAiPageAgent {
             return result.get()
         }
 
-        fun waitForPageReady(prevUrl: String?) {
-            val deadline = System.currentTimeMillis() + NAV_SETTLE_MAX_MS
-            Thread.sleep(350L)
+        fun activeDocGen(): Long = (TabManager.activeTab()?.session as? CefriumEngineSession)?.documentGeneration() ?: 0L
+
+        fun waitForPageReady(prevUrl: String?, prevDocGen: Long = -1L, maxWaitMs: Long = NAV_SETTLE_MAX_MS) {
+            val start = System.currentTimeMillis()
+            val deadline = start + maxWaitMs
+            var sawLoading = false
+            var sawDocChange = false
+            Thread.sleep(300L)
             while (System.currentTimeMillis() < deadline) {
                 val tab = TabManager.activeTab()
-                if (tab != null && !tab.isLoading && (prevUrl == null || tab.url != prevUrl || System.currentTimeMillis() > deadline - 1600L)) {
-                    Thread.sleep(320L)
+                val curGen = (tab?.session as? CefriumEngineSession)?.documentGeneration() ?: 0L
+                if (tab?.isLoading == true) sawLoading = true
+                if (prevDocGen >= 0L && curGen != prevDocGen) sawDocChange = true
+                val urlChanged = prevUrl != null && tab != null && tab.url != prevUrl
+                val elapsed = System.currentTimeMillis() - start
+                // Esperar a que realmente haya arrancado/completado la carga o cambiado documentGeneration;
+                // TabManager.navigate() actualiza tab.url de forma síncrona antes de onLoadStart.
+                val settled = tab != null && !tab.isLoading && (
+                    sawDocChange ||
+                    sawLoading ||
+                    (prevDocGen < 0L && urlChanged && elapsed >= 900L) ||
+                    elapsed >= 2200L
+                )
+                if (settled) {
+                    // Breve margen para hidratación SPA (YouTube, Google, etc.)
+                    Thread.sleep(600L)
                     break
                 }
                 Thread.sleep(160L)
             }
+        }
+
+        fun captureAfterNavigation(): Pair<PageSnapshot?, String?> {
+            var (snap, err) = captureSync()
+            // Si una SPA (p. ej. YouTube móvil) aún está hidratando el DOM sin enlaces/texto, reintentar una vez.
+            if (snap != null && snap.interactives.isEmpty() && snap.text.length < 120) {
+                Thread.sleep(950L)
+                val retry = captureSync()
+                if (retry.first != null) {
+                    snap = retry.first
+                    err = retry.second
+                }
+            }
+            return snap to err
         }
 
         fun evalOnActivePage(jsBuilder: (String) -> String): JSONObject? {
@@ -496,7 +563,7 @@ object NexoAiPageAgent {
                 "scroll_page" -> {
                     val dir = call.args["direction"] ?: "down"
                     val res = evalOnActivePage { src ->
-                        "(function(){try{$src;var r=window.__nexoAiPageAgent.scrollPage(document,window,${JSONObject.quote(dir)});return JSON.stringify(r);}catch(_){return null;}})();"
+                        "(function(){try{if(!window.__nexoAiPageAgent){$src};var r=window.__nexoAiPageAgent.scrollPage(document,window,${JSONObject.quote(dir)});return JSON.stringify(r);}catch(_){return null;}})();"
                     }
                     Thread.sleep(280L)
                     val (snap, _) = captureSync()
@@ -516,14 +583,15 @@ object NexoAiPageAgent {
                         NexoAiAgent.ToolOutcome(false, "Bloqueado por Site Control ($host)", "Nexo AI está desactivado para $host.")
                     } else {
                         val prevUrl = TabManager.activeTab()?.url
+                        val prevGen = activeDocGen()
                         val latch = CountDownLatch(1)
                         main.post {
                             TabManager.navigate(url)
                             latch.countDown()
                         }
                         latch.await(1000L, TimeUnit.MILLISECONDS)
-                        waitForPageReady(prevUrl)
-                        val (snap, err) = captureSync()
+                        waitForPageReady(prevUrl, prevGen)
+                        val (snap, err) = captureAfterNavigation()
                         NexoAiAgent.ToolOutcome(
                             snap != null,
                             "Abierto: ${host.ifBlank { url.take(40) }}",
@@ -534,21 +602,31 @@ object NexoAiPageAgent {
 
                 "web_search" -> {
                     val query = call.args["query"].orEmpty()
-                    val searchUrl = SearchResolver.searchUrl(app, query)
-                    val prevUrl = TabManager.activeTab()?.url
-                    val latch = CountDownLatch(1)
-                    main.post {
-                        TabManager.navigate(searchUrl)
-                        latch.countDown()
+                    val site = call.args["site"].orEmpty()
+                    val desktop = TabManager.activeTab()?.desktopMode == true
+                    val siteUrl = NexoAiAgent.resolveSiteSearchUrl(query, site, desktop)
+                    val searchUrl = siteUrl ?: SearchResolver.searchUrl(app, query)
+                    val targetHost = SiteControlModel.hostOf(searchUrl)
+                    if (targetHost.isNotEmpty() && !NexoAiConfig.isHostAllowed(app, targetHost)) {
+                        NexoAiAgent.ToolOutcome(false, "Bloqueado por Site Control ($targetHost)", "Nexo AI está desactivado para $targetHost.")
+                    } else {
+                        val prevUrl = TabManager.activeTab()?.url
+                        val prevGen = activeDocGen()
+                        val latch = CountDownLatch(1)
+                        main.post {
+                            TabManager.navigate(searchUrl)
+                            latch.countDown()
+                        }
+                        latch.await(1000L, TimeUnit.MILLISECONDS)
+                        waitForPageReady(prevUrl, prevGen)
+                        val (snap, err) = captureAfterNavigation()
+                        val whereLabel = if (siteUrl != null) " en ${site.ifBlank { targetHost }}" else ""
+                        NexoAiAgent.ToolOutcome(
+                            snap != null,
+                            "Buscado$whereLabel: «${query.take(32)}»",
+                            snap?.toContextText("agent") ?: (err ?: "Búsqueda iniciada para $query.")
+                        )
                     }
-                    latch.await(1000L, TimeUnit.MILLISECONDS)
-                    waitForPageReady(prevUrl)
-                    val (snap, err) = captureSync()
-                    NexoAiAgent.ToolOutcome(
-                        snap != null,
-                        "Buscado: «${query.take(36)}»",
-                        snap?.toContextText("agent") ?: (err ?: "Búsqueda iniciada para $query.")
-                    )
                 }
 
                 "open_tab" -> {
@@ -572,8 +650,8 @@ object NexoAiPageAgent {
                             latch.countDown()
                         }
                         latch.await(1000L, TimeUnit.MILLISECONDS)
-                        waitForPageReady(null)
-                        val (snap, err) = captureSync()
+                        waitForPageReady(null, -1L)
+                        val (snap, err) = captureAfterNavigation()
                         val host = SiteControlModel.hostOf(url)
                         NexoAiAgent.ToolOutcome(
                             true,
@@ -652,47 +730,50 @@ object NexoAiPageAgent {
 
                 "go_back" -> {
                     val prevUrl = TabManager.activeTab()?.url
+                    val prevGen = activeDocGen()
                     val latch = CountDownLatch(1)
                     main.post {
                         TabManager.goBack()
                         latch.countDown()
                     }
                     latch.await(1000L, TimeUnit.MILLISECONDS)
-                    waitForPageReady(prevUrl)
-                    val (snap, _) = captureSync()
+                    waitForPageReady(prevUrl, prevGen)
+                    val (snap, _) = captureAfterNavigation()
                     NexoAiAgent.ToolOutcome(true, "Vuelto a la página anterior", snap?.toContextText("agent") ?: "Historial retrocedido.")
                 }
 
                 "go_forward" -> {
                     val prevUrl = TabManager.activeTab()?.url
+                    val prevGen = activeDocGen()
                     val latch = CountDownLatch(1)
                     main.post {
                         TabManager.goForward()
                         latch.countDown()
                     }
                     latch.await(1000L, TimeUnit.MILLISECONDS)
-                    waitForPageReady(prevUrl)
-                    val (snap, _) = captureSync()
+                    waitForPageReady(prevUrl, prevGen)
+                    val (snap, _) = captureAfterNavigation()
                     NexoAiAgent.ToolOutcome(true, "Avanzado a la siguiente página", snap?.toContextText("agent") ?: "Historial avanzado.")
                 }
 
                 "reload_page" -> {
                     val prevUrl = TabManager.activeTab()?.url
+                    val prevGen = activeDocGen()
                     val latch = CountDownLatch(1)
                     main.post {
                         TabManager.reload()
                         latch.countDown()
                     }
                     latch.await(1000L, TimeUnit.MILLISECONDS)
-                    waitForPageReady(prevUrl)
-                    val (snap, _) = captureSync()
+                    waitForPageReady(prevUrl, prevGen)
+                    val (snap, _) = captureAfterNavigation()
                     NexoAiAgent.ToolOutcome(true, "Página recargada", snap?.toContextText("agent") ?: "Recarga completada.")
                 }
 
                 "find_in_page" -> {
                     val query = call.args["query"].orEmpty()
                     val res = evalOnActivePage { src ->
-                        "(function(){try{$src;var r=window.__nexoAiPageAgent.highlightText(document,${JSONObject.quote(query)});return JSON.stringify(r);}catch(_){return null;}})();"
+                        "(function(){try{if(!window.__nexoAiPageAgent){$src};var r=window.__nexoAiPageAgent.highlightText(document,${JSONObject.quote(query)});return JSON.stringify(r);}catch(_){return null;}})();"
                     }
                     val found = res?.optBoolean("found") == true
                     NexoAiAgent.ToolOutcome(
@@ -705,6 +786,7 @@ object NexoAiPageAgent {
                 "click_element" -> {
                     val target = call.args["target"].orEmpty()
                     val prevUrl = TabManager.activeTab()?.url.orEmpty()
+                    val prevGen = activeDocGen()
                     if (NexoAiSecurity.isSensitivePageUrl(prevUrl)) {
                         NexoAiAgent.ToolOutcome(
                             false,
@@ -719,16 +801,16 @@ object NexoAiPageAgent {
                         )
                     } else {
                         val res = evalOnActivePage { src ->
-                            "(function(){try{$src;var r=window.__nexoAiPageAgent.clickElement(document,window,${JSONObject.quote(target)});return JSON.stringify(r);}catch(_){return null;}})();"
+                            "(function(){try{if(!window.__nexoAiPageAgent){$src};var r=window.__nexoAiPageAgent.clickElement(document,window,${JSONObject.quote(target)});return JSON.stringify(r);}catch(_){return null;}})();"
                         }
                         val ok = res?.optBoolean("ok") == true
                         if (!ok) {
                             val err = res?.optString("error")?.ifBlank { "No se pudo pulsar $target." } ?: "No se pudo pulsar $target."
                             NexoAiAgent.ToolOutcome(false, err, err)
                         } else {
-                            Thread.sleep(650L)
-                            if (TabManager.activeTab()?.isLoading == true) waitForPageReady(prevUrl)
-                            val (snap, _) = captureSync()
+                            val clickedHref = res.optString("href").orEmpty()
+                            waitForPageReady(prevUrl, prevGen, if (clickedHref.isNotBlank()) NAV_SETTLE_MAX_MS else CLICK_SETTLE_MAX_MS)
+                            val (snap, _) = captureAfterNavigation()
                             val clicked = res.optString("clicked").ifBlank { target }
                             NexoAiAgent.ToolOutcome(true, "Pulsado: ${clicked.take(36)}", snap?.toContextText("agent") ?: "Elemento activado.")
                         }
@@ -738,7 +820,7 @@ object NexoAiPageAgent {
                 "extract_section" -> {
                     val query = call.args["query"].orEmpty()
                     val res = evalOnActivePage { src ->
-                        "(function(){try{$src;var r=window.__nexoAiPageAgent.extractSection(document,window,${JSONObject.quote(query)},3000);return JSON.stringify(r);}catch(_){return null;}})();"
+                        "(function(){try{if(!window.__nexoAiPageAgent){$src};var r=window.__nexoAiPageAgent.extractSection(document,window,${JSONObject.quote(query)},3000);return JSON.stringify(r);}catch(_){return null;}})();"
                     }
                     val txt = res?.optString("text").orEmpty()
                     NexoAiAgent.ToolOutcome(
@@ -799,7 +881,7 @@ object NexoAiPageAgent {
                     } else if (action == "speed") {
                         val rate = call.args["value"]?.toDoubleOrNull()?.coerceIn(0.5, 2.5) ?: 1.0
                         val res = evalOnActivePage { src ->
-                            "(function(){try{$src;var r=window.__nexoAiPageAgent.setMediaSpeed(document,$rate);return JSON.stringify(r);}catch(_){return null;}})();"
+                            "(function(){try{if(!window.__nexoAiPageAgent){$src};var r=window.__nexoAiPageAgent.setMediaSpeed(document,$rate);return JSON.stringify(r);}catch(_){return null;}})();"
                         }
                         val ok = res?.optBoolean("ok") == true
                         NexoAiAgent.ToolOutcome(
@@ -808,9 +890,20 @@ object NexoAiPageAgent {
                             if (ok) "Velocidad de reproducción ajustada a ${rate}x." else "No se encontró un reproductor activo."
                         )
                     } else {
+                        var domRes = evalOnActivePage { src ->
+                            "(function(){try{if(!window.__nexoAiPageAgent){$src};var r=window.__nexoAiPageAgent.controlMedia(document,window,${JSONObject.quote(action)});return JSON.stringify(r);}catch(_){return null;}})();"
+                        }
+                        if (action == "play" && domRes?.optBoolean("found") != true) {
+                            Thread.sleep(700L)
+                            domRes = evalOnActivePage { src ->
+                                "(function(){try{if(!window.__nexoAiPageAgent){$src};var r=window.__nexoAiPageAgent.controlMedia(document,window,${JSONObject.quote(action)});return JSON.stringify(r);}catch(_){return null;}})();"
+                            }
+                        }
+                        val bridgeSent = AtomicBoolean(false)
                         val latch = CountDownLatch(1)
                         main.post {
                             val sent = com.nexo.browser.ExtensionManager.sendPipCommand(tab.session, action)
+                            bridgeSent.set(sent)
                             if (!sent) {
                                 when (action) {
                                     "play" -> com.nexo.browser.BrowserMediaController.play(tab.id)
@@ -822,14 +915,26 @@ object NexoAiPageAgent {
                             latch.countDown()
                         }
                         latch.await(1000L, TimeUnit.MILLISECONDS)
-                        val label = when (action) {
-                            "play" -> "Reproducción iniciada"
-                            "pause" -> "Reproducción en pausa"
-                            "seek_forward" -> "Avanzado +10 s"
-                            "seek_backward" -> "Retrocedido -10 s"
+                        val found = domRes?.optBoolean("found") == true
+                        val playing = domRes?.optBoolean("playing") == true
+                        val muted = domRes?.optBoolean("muted") == true
+                        val ok = found || bridgeSent.get()
+                        val label = when {
+                            !ok -> "Sin reproductor detectado"
+                            action == "play" && playing && muted -> "Reproduciendo (silenciado)"
+                            action == "play" && playing -> "Reproducción iniciada"
+                            action == "play" -> "Play enviado al reproductor"
+                            action == "pause" -> "Reproducción en pausa"
+                            action == "seek_forward" -> "Avanzado +10 s"
+                            action == "seek_backward" -> "Retrocedido -10 s"
                             else -> "Control multimedia ejecutado"
                         }
-                        NexoAiAgent.ToolOutcome(true, label, "$label en la pestaña activa.")
+                        val obs = if (!ok) {
+                            "No se encontró ningún elemento <video> ni <audio> en la página actual (${tab.url}). Abre primero un video antes de reproducirlo."
+                        } else {
+                            "$label en ${tab.title.ifBlank { tab.url }} (found=$found, playing=$playing, muted=$muted)."
+                        }
+                        NexoAiAgent.ToolOutcome(ok, label, obs)
                     }
                 }
 
@@ -960,7 +1065,7 @@ object NexoAiPageAgent {
         val session = TabManager.activeTab()?.session as? CefriumEngineSession ?: return
         val source = loadAgentScript(context) ?: return
         val q = JSONObject.quote(query.trim().take(120))
-        val script = "(function(){try{$source;if(window.__nexoAiPageAgent)window.__nexoAiPageAgent.highlightText(document,$q);}catch(_){}})();"
+        val script = "(function(){try{if(!window.__nexoAiPageAgent){$source};if(window.__nexoAiPageAgent)window.__nexoAiPageAgent.highlightText(document,$q);}catch(_){}})();"
         session.evaluateInMainFrame(script) {}
     }
 
@@ -1034,7 +1139,7 @@ object NexoAiPageAgent {
                     if (session != null && source != null) {
                         val f = JSONObject.quote(action.target)
                         val v = JSONObject.quote(action.value.take(2000))
-                        val js = "(function(){try{$source;if(window.__nexoAiPageAgent)window.__nexoAiPageAgent.fillDraftField(document,$f,$v);}catch(_){}})();"
+                        val js = "(function(){try{if(!window.__nexoAiPageAgent){$source};if(window.__nexoAiPageAgent)window.__nexoAiPageAgent.fillDraftField(document,$f,$v);}catch(_){}})();"
                         session.evaluateInMainFrame(js) {}
                         NexoAiConfig.appendLog(activity, "fill_draft:${action.target}", host, "ejecutado")
                         Toastish.show(activity, "Borrador insertado en «${action.target}».")
@@ -1046,7 +1151,7 @@ object NexoAiPageAgent {
                     if (session != null && source != null) {
                         val f = JSONObject.quote(action.target)
                         val v = JSONObject.quote(action.value.take(200))
-                        val js = "(function(){try{$source;if(window.__nexoAiPageAgent)window.__nexoAiPageAgent.selectOption(document,$f,$v);}catch(_){}})();"
+                        val js = "(function(){try{if(!window.__nexoAiPageAgent){$source};if(window.__nexoAiPageAgent)window.__nexoAiPageAgent.selectOption(document,$f,$v);}catch(_){}})();"
                         session.evaluateInMainFrame(js) {}
                         NexoAiConfig.appendLog(activity, "select_option:${action.target}", host, "ejecutado")
                         Toastish.show(activity, "Opción seleccionada en «${action.target}».")
