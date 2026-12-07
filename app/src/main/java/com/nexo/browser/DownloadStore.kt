@@ -75,7 +75,7 @@ internal object DownloadRecords {
 
 /** Descarga en curso: progreso para la pantalla Descargas y la notificación. */
 class ActiveDownload internal constructor(
-    val id: String, val fileName: String, val total: Long, internal val privateScope: String? = null
+    val id: String, val fileName: String, @Volatile var total: Long, internal val privateScope: String? = null
 ) {
     val received = AtomicLong(0)
     val startedAt: Long = SystemClock.elapsedRealtime()
@@ -972,7 +972,11 @@ object DownloadStore {
                 file = candidate("$base ($n)$ext")
                 n++
             }
-            java.nio.file.Files.move(partial.toPath(), file.toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE)
+            try {
+                java.nio.file.Files.move(partial.toPath(), file.toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE)
+            } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
+                java.nio.file.Files.move(partial.toPath(), file.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+            }
             return file
         }
     }
