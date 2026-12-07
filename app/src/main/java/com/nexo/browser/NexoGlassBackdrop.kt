@@ -66,6 +66,7 @@ internal class NexoGlassBackdrop(
         choreographer.removeFrameCallback(frameCallback)
         scheduled = false
         dirty = false
+        stackBlur?.release()
         invalidateGlass()
     }
 
@@ -142,6 +143,11 @@ internal class NexoGlassBackdrop(
 private class StackBlur {
     private var pixels = IntArray(0)
     private var intermediate = IntArray(0)
+
+    fun release() {
+        pixels = IntArray(0)
+        intermediate = IntArray(0)
+    }
 
     fun apply(bitmap: Bitmap, radius: Int) {
         if (radius <= 0) return
