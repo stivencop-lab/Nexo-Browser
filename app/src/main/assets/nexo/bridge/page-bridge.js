@@ -2055,6 +2055,7 @@
 
   if (window === window.top) {
     setInterval(() => {
+      if (document.visibilityState === "hidden" && !pipActive) return;
       if (videoKnown || pipActive || document.getElementsByTagName("video").length ||
           Date.now() - lastShadowScanAt >= shadowScanInterval) reportVideoState();
     }, POLL_INTERVAL_MS);
