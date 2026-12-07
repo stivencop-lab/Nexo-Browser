@@ -146,8 +146,9 @@ object EngineDiagnostics {
     /** Evento del motor: al registro de Android (NexoEngine) y al diagnóstico de la app. */
     fun log(message: String, error: Throwable? = null) {
         if (error != null) Log.w(CefriumEngine.TAG, message, error) else Log.i(CefriumEngine.TAG, message)
-        val line = time.format(Date()) + "  " + message + (error?.let { " — ${it.javaClass.simpleName}: ${it.message}" } ?: "")
+        val suffix = error?.let { " — ${it.javaClass.simpleName}: ${it.message}" } ?: ""
         synchronized(events) {
+            val line = time.format(Date()) + "  " + message + suffix
             events.addLast(line.take(400))
             while (events.size > MAX_EVENTS) events.removeFirst()
         }
