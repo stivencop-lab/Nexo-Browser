@@ -151,7 +151,10 @@ object NexoSheets {
             if (available > 0) scroll.limitHeight(available)
             WindowInsetsCompat.CONSUMED
         }
-        configureAndShow(activity, dialog, sheet, p)
+        configureAndShow(activity, dialog, sheet, p, onHostResize = { _, _ ->
+            val available = activity.window.decorView.height - dp(activity, 96f)
+            if (available > 0) scroll.limitHeight(available)
+        })
         return dialog
     }
 
@@ -437,7 +440,18 @@ object NexoSheets {
             scroll.limitHeight(computeTargetBodyHeight(activeRatio), exact = true)
             WindowInsetsCompat.CONSUMED
         }
-        configureAndShow(activity, dialog, sheet, p, insetsRoot = contentRoot)
+        configureAndShow(activity, dialog, sheet, p, insetsRoot = contentRoot, onHostResize = { newSheetWidth, _ ->
+            drawerContainerRef?.let { dc ->
+                val nextDrawerW = minOf(dp(activity, 304f), (newSheetWidth * 0.82f).toInt()).coerceAtLeast(dp(activity, 240f))
+                if (dc.layoutParams?.width != nextDrawerW) {
+                    dc.layoutParams = (dc.layoutParams ?: android.widget.FrameLayout.LayoutParams(nextDrawerW, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.START)).apply {
+                        width = nextDrawerW
+                    }
+                    if (!drawerOpen) dc.translationX = -nextDrawerW.toFloat()
+                }
+            }
+            scroll.limitHeight(computeTargetBodyHeight(activeRatio), exact = true)
+        })
         scroll.limitHeight(computeTargetBodyHeight(activeRatio), exact = true)
         return AdaptiveSheetHandle(dialog, scroll, sheet, ::applyRatio, drawerControlFn, { drawerOpen })
     }
@@ -447,9 +461,14 @@ object NexoSheets {
         dialog: Dialog,
         sheet: DragDismissLayout,
         p: BrowserPalette,
-        insetsRoot: View = sheet
+        insetsRoot: View = sheet,
+        onHostResize: ((sheetWidth: Int, hostHeight: Int) -> Unit)? = null
     ) {
-        val sheetWidth = minOf(activity.resources.displayMetrics.widthPixels, dp(activity, UiLayout.SHEET_MAX_DP.toFloat()))
+        fun computeSheetWidth(): Int {
+            val hostW = activity.window.decorView.width.takeIf { it > 0 } ?: activity.resources.displayMetrics.widthPixels
+            return minOf(hostW, dp(activity, UiLayout.SHEET_MAX_DP.toFloat()))
+        }
+        val sheetWidth = computeSheetWidth()
         dialog.window?.apply {
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
             setLayout(sheetWidth, ViewGroup.LayoutParams.WRAP_CONTENT)
@@ -472,6 +491,30 @@ object NexoSheets {
         dialog.show()
         dialog.window?.setLayout(sheetWidth, ViewGroup.LayoutParams.WRAP_CONTENT)
         ViewCompat.requestApplyInsets(insetsRoot)
+        // Reajustar ancho/altura si cambia el tamaño de ventana (pantalla dividida, plegables o rotación).
+        val hostDecor = activity.window.decorView
+        var lastHostW = hostDecor.width
+        var lastHostH = hostDecor.height
+        val resizeListener = View.OnLayoutChangeListener { _, l, t, r, b, _, _, _, _ ->
+            val w = r - l
+            val h = b - t
+            if (w <= 0 || h <= 0 || (w == lastHostW && h == lastHostH)) return@OnLayoutChangeListener
+            lastHostW = w
+            lastHostH = h
+            if (!dialog.isShowing) return@OnLayoutChangeListener
+            val updatedW = computeSheetWidth()
+            dialog.window?.setLayout(updatedW, ViewGroup.LayoutParams.WRAP_CONTENT)
+            onHostResize?.invoke(updatedW, h)
+            ViewCompat.requestApplyInsets(insetsRoot)
+        }
+        hostDecor.addOnLayoutChangeListener(resizeListener)
+        insetsRoot.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) = Unit
+            override fun onViewDetachedFromWindow(v: View) {
+                hostDecor.removeOnLayoutChangeListener(resizeListener)
+                v.removeOnAttachStateChangeListener(this)
+            }
+        })
         sheet.animateEnter()
     }
 
