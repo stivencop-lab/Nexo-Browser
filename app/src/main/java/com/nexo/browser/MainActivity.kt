@@ -344,6 +344,7 @@ class MainActivity :
             !liquidChrome && bottomChrome.visibility == View.VISIBLE -> bottomChrome.height
             else -> 0
         }
+        browserFrame.topInsetPx = if (pageTop == 0) top else 0
         (browserFrame.layoutParams as android.widget.FrameLayout.LayoutParams).let { lp ->
             if (lp.topMargin != pageTop || lp.bottomMargin != pageBottom) {
                 lp.topMargin = pageTop
@@ -355,11 +356,20 @@ class MainActivity :
         startPage.setSafeArea(top, if (hideBars) 0 else bottomChrome.height)
         // Píldora AI y chips de video siempre por encima del cromo flotante y coordinados con el plegado.
         val lift = if (hideBars) NexoUi.dp(this, 12f) else (bottomChrome.height - pageBottom).coerceAtLeast(0) + NexoUi.dp(this, 6f)
+        val videoChips = findViewById<View>(R.id.videoChips)
+        val chipsVisible = miniPlayerButton.visibility == View.VISIBLE ||
+            playerButton.visibility == View.VISIBLE ||
+            captionsButton.visibility == View.VISIBLE
+        val narrowScreen = resources.displayMetrics.widthPixels < NexoUi.dp(this, 440f)
+        val agentLive = com.nexo.browser.ai.NexoAiController.snapshot().activeAgentRequest != null
+        val pillLift = if (chipsVisible && narrowScreen && agentLive) {
+            lift + (videoChips.height.takeIf { it > 0 } ?: NexoUi.dp(this, 44f)) + NexoUi.dp(this, 8f)
+        } else lift
         (nexoAiPill.layoutParams as? android.widget.FrameLayout.LayoutParams)?.let { lp ->
-            if (lp.bottomMargin != lift) { lp.bottomMargin = lift; nexoAiPill.layoutParams = lp }
+            if (lp.bottomMargin != pillLift) { lp.bottomMargin = pillLift; nexoAiPill.layoutParams = lp }
         }
-        (findViewById<View>(R.id.videoChips).layoutParams as? android.widget.FrameLayout.LayoutParams)?.let { lp ->
-            if (lp.bottomMargin != lift) { lp.bottomMargin = lift; findViewById<View>(R.id.videoChips).layoutParams = lp }
+        (videoChips.layoutParams as? android.widget.FrameLayout.LayoutParams)?.let { lp ->
+            if (lp.bottomMargin != lift) { lp.bottomMargin = lift; videoChips.layoutParams = lp }
         }
         syncFloatingControls(animated = false)
     }
@@ -595,7 +605,9 @@ class MainActivity :
                     if (isFinishing || isDestroyed) return@runOnUiThread
                     if (session !== attachedSession) return@runOnUiThread
                     TabManager.rememberScroll(session, scrollY)
-                    webBackdrop?.markDirty()
+                    if (!chromeScrollHidden && !dockScrollHidden && !fullScreenActive && !nexoPlayerActive) {
+                        webBackdrop?.markDirty()
+                    }
                     val hide = NavConfig.shouldAutoHideDock(
                         mode = if (liquidChrome) NavConfig.Mode.CLASSIC else NavConfig.mode(this),
                         autoHideEnabled = BrowserPrefs.autoHideBars(this),
@@ -1880,6 +1892,8 @@ class MainActivity :
             browserDock.translationY = 0f
             browserDock.alpha = 1f
             browserDock.visibility = View.GONE
+            styleChromeGlass()
+            layoutEdgeToEdge()
             return
         }
 
@@ -3380,14 +3394,12 @@ class MainActivity :
         com.nexo.browser.shield.MalwareScan.removeObserver(malwareObserver)
         com.nexo.browser.shield.MalwareWarning.dismiss()
         PhantomShieldPanel.dismiss()
-        com.nexo.browser.shield.PhantomShield.onActivityDestroyed()
         com.nexo.browser.engine.cefrium.SpareRendererPool.stop(this)
         GlassPreferences.removeListener(glassSettingsChanged)
         webBackdrop?.setRunning(false)
         if (::omnibox.isInitialized) omniboxKeyboard.cancel()
         if (::findInput.isInitialized) findKeyboard.cancel()
         if (::suggestions.isInitialized) suggestions.dispose()
-        PageBridge.onScrollDirection = null
         unregisterPredictiveBack()
         PerfLog.detach(this)
         fullscreenMediaOverlay?.detach()
@@ -3398,19 +3410,23 @@ class MainActivity :
         }
         if (!isInPictureInPictureMode) ExtensionManager.setPipMode(attachedSession, false)
         runCatching { unregisterReceiver(pipControlReceiver) }
-        BrowserMediaController.attach(null)
-        LiveCaptions.attach(null)
-        TranslatorManager.attach(null)
+        BrowserMediaController.detach(this)
+        LiveCaptions.detach(this)
+        TranslatorManager.detach(translatorListener)
         if (isFinishing && !isChangingConfigurations) LiveCaptions.stopAll()
         ExtensionManager.detachPromptActivity(this)
         BrowserHosts.detach(this)
+        if (BrowserHosts.current() == null) {
+            PageBridge.onScrollDirection = null
+            com.nexo.browser.shield.PhantomShield.onActivityDestroyed()
+        }
         permissionCallbacks.values.forEach { it(false) }
         permissionCallbacks.clear()
         pageView.removeCallbacks(idlePreview)
         captionView.removeCallbacks(captionHintExpiry)
         captionView.removeCallbacks(captionRender)
         captionRenderPending = false
-        TabManager.attach(null)
+        TabManager.detach(this)
         if (attachedSession != null) {
             engineView.release()
             attachedSession = null
