@@ -233,6 +233,7 @@
   document.addEventListener("seeked", () => soon(true), true);
   // A metadata-only Media Session can start without a DOM playback event.
   if (isTop) setInterval(() => {
+    if (document.visibilityState === "hidden" && !hadMedia) return;
     if (!hadMedia && navigator.mediaSession && navigator.mediaSession.playbackState === "playing") report(false);
   }, 2000);
   report(false);
