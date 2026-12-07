@@ -8,7 +8,15 @@ package com.nexo.browser.shield
 internal object FilterLists {
     const val MAX_DYNAMIC_RULES = 220_000
 
-    data class FilterList(val id: String, val name: String, val urls: List<String>, val optional: Boolean = false)
+    enum class ListCategory { GENERAL, TRACKING, ANNOYANCES, MINERS, THREATS }
+
+    data class FilterList(
+        val id: String,
+        val name: String,
+        val urls: List<String>,
+        val optional: Boolean = false,
+        val category: ListCategory = ListCategory.GENERAL
+    )
 
     val LISTS = listOf(
         FilterList("easylist", "EasyList", listOf(
@@ -18,13 +26,13 @@ internal object FilterLists {
         FilterList("easyprivacy", "EasyPrivacy", listOf(
             "https://easylist.to/easylist/easyprivacy.txt",
             "https://raw.githubusercontent.com/uBlockOrigin/uAssetsCDN/main/thirdparties/easyprivacy.txt"
-        )),
+        ), category = ListCategory.TRACKING),
         FilterList("ubo-filters", "uBlock filters", listOf(
             "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/filters.txt"
         )),
         FilterList("ubo-privacy", "uBlock privacy", listOf(
             "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/privacy.txt"
-        )),
+        ), category = ListCategory.TRACKING),
         FilterList("ubo-unbreak", "uBlock unbreak", listOf(
             "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/unbreak.txt"
         )),
@@ -34,14 +42,17 @@ internal object FilterLists {
         FilterList("easylist-cookie", "Cookies y molestias", listOf(
             "https://secure.fanboy.co.nz/fanboy-cookiemonster.txt",
             "https://raw.githubusercontent.com/uBlockOrigin/uAssetsCDN/main/thirdparties/easylist-cookies.txt"
-        ), optional = true),
+        ), optional = true, category = ListCategory.ANNOYANCES),
         FilterList("ubo-badware", "uBlock Malware y Phishing", listOf(
             "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/badware.txt"
-        ), optional = true),
+        ), optional = true, category = ListCategory.THREATS),
         FilterList("nocoin-miners", "NoCoin Criptomineros", listOf(
             "https://raw.githubusercontent.com/hoshsadiq/adblock-nocoin-list/master/nocoin.txt"
-        ), optional = true)
+        ), optional = true, category = ListCategory.MINERS)
     )
+
+    fun categoryOf(listId: String): ListCategory =
+        LISTS.firstOrNull { it.id == listId }?.category ?: ListCategory.GENERAL
 
     enum class Kind { NETWORK, COSMETIC, HIDE_EXCEPTION, BADFILTER }
     data class Parsed(val kind: Kind, val rule: String)
@@ -57,10 +68,11 @@ internal object FilterLists {
         val network: NetworkEngine,
         val cosmetic: CosmeticEngine,
         val threatDomains: Set<String> = emptySet(),
-        val minerDomains: Set<String> = emptySet()
+        val minerDomains: Set<String> = emptySet(),
+        val annoyanceCosmetic: CosmeticEngine = CosmeticEngine()
     ) {
         val networkCount: Int get() = network.ruleCount()
-        val cosmeticCount: Int get() = cosmetic.count()
+        val cosmeticCount: Int get() = cosmetic.count() + annoyanceCosmetic.count()
     }
 
     private val COSMETIC_MARKER = Regex("""#@?#|#\?#|#\$#|#%#""")
@@ -104,18 +116,28 @@ internal object FilterLists {
     }
 
     fun loadRulesText(
-        text: String, engine: NetworkEngine, limit: Int, cosmetic: CosmeticEngine?, tracking: Boolean = false
+        text: String,
+        engine: NetworkEngine,
+        limit: Int,
+        cosmetic: CosmeticEngine?,
+        tracking: Boolean = false,
+        category: ListCategory = if (tracking) ListCategory.TRACKING else ListCategory.GENERAL,
+        annoyanceCosmetic: CosmeticEngine? = null
     ): Int {
         if (text.isEmpty()) return 0
         val maxRules = limit.coerceAtLeast(0)
         var count = 0
+        val targetCosmetic = if (category == ListCategory.ANNOYANCES && annoyanceCosmetic != null) annoyanceCosmetic else cosmetic
         for (line in text.lineSequence()) {
             val parsed = parseRule(line) ?: continue
             when (parsed.kind) {
                 Kind.BADFILTER -> engine.addBadFilter(parsed.rule)
-                Kind.NETWORK -> if (count < maxRules && engine.addRule(engine.createRule(parsed.rule), tracking)) count++
-                Kind.COSMETIC -> cosmetic?.addLine(parsed.rule)
-                Kind.HIDE_EXCEPTION -> cosmetic?.addHideException(parsed.rule)
+                Kind.NETWORK -> if (count < maxRules && engine.addRule(engine.createRule(parsed.rule), tracking, category)) count++
+                Kind.COSMETIC -> targetCosmetic?.addLine(parsed.rule)
+                Kind.HIDE_EXCEPTION -> {
+                    cosmetic?.addHideException(parsed.rule)
+                    annoyanceCosmetic?.addHideException(parsed.rule)
+                }
             }
         }
         return count
@@ -125,7 +147,8 @@ internal object FilterLists {
     fun build(bundled: Bundled, texts: Map<String, String>): Result {
         val engine = NetworkEngine()
         val cosmetic = CosmeticEngine()
-        val ordered = LISTS.mapNotNull { list -> texts[list.id]?.takeIf { it.isNotEmpty() }?.let { list.id to it } }
+        val annoyanceCosmetic = CosmeticEngine()
+        val ordered = LISTS.mapNotNull { list -> texts[list.id]?.takeIf { it.isNotEmpty() }?.let { list to it } }
         // Primero los `$badfilter` de todas las listas: la regla anulada no llega a entrar.
         for ((_, text) in ordered) {
             for (line in text.lineSequence()) if (FIRST_PASS_BADFILTER.matches(line.trimEnd('\r'))) engine.addBadFilter(line.trim())
@@ -133,14 +156,21 @@ internal object FilterLists {
         engine.init(bundled.adDomains, bundled.trackerDomains, bundled.popupDomains)
         bundled.cosmeticRules.forEach { cosmetic.addLine(it) }
         var total = 0
-        for ((id, text) in ordered) {
-            total += loadRulesText(text, engine, MAX_DYNAMIC_RULES - total, cosmetic,
-                tracking = id == "easyprivacy" || id == "ubo-privacy")
+        for ((list, text) in ordered) {
+            total += loadRulesText(
+                text = text,
+                engine = engine,
+                limit = MAX_DYNAMIC_RULES - total,
+                cosmetic = cosmetic,
+                tracking = list.category == ListCategory.TRACKING,
+                category = list.category,
+                annoyanceCosmetic = annoyanceCosmetic
+            )
         }
         engine.finalizeRules()
         val threats = extractPlainDomains(texts["ubo-badware"])
         val miners = extractPlainDomains(texts["nocoin-miners"])
-        return Result(engine, cosmetic, threats, miners)
+        return Result(engine, cosmetic, threats, miners, annoyanceCosmetic)
     }
 
     /** Lista de una descarga: texto declarativo, no una página de error. */

@@ -332,7 +332,16 @@ internal object ShieldPolicy {
         }
         if (settings.cryptominerEnabled && isCryptominerHost(host)) return ShieldDecision.Block
         if (isYouTubeAdRequest(url)) return ShieldDecision.Block
-        if (engine.shouldBlock(url, type, documentUrl, countBlocked = false, tracking = tracking)) return ShieldDecision.Block
+        if (engine.shouldBlock(
+                url,
+                type,
+                documentUrl,
+                countBlocked = false,
+                tracking = tracking,
+                annoyances = settings.annoyancesEnabled,
+                miners = settings.cryptominerEnabled
+            )
+        ) return ShieldDecision.Block
 
         val level = ShieldSettings.normalizeLevel(settings.protectionLevel)
         if (tracking && (level == ShieldSettings.LEVEL_STRICT || level == ShieldSettings.LEVEL_AGGRESSIVE)) {

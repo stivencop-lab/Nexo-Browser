@@ -10,7 +10,15 @@ import java.util.concurrent.Executors
  * almacenamiento privado de Nexo. Las listas descargadas (varios MB) van en
  * archivos aparte y nunca pasan por el puente.
  */
-internal class ShieldStore(private val dir: File) {
+internal class ShieldStore(
+    private val dir: File,
+    private val secretKey: KeyVault? = null
+) {
+    interface KeyVault {
+        fun get(): String
+        fun set(value: String): Boolean
+    }
+
     private val file = File(dir, "storage.json")
     private val listsDir = File(dir, "lists")
     private val writer = Executors.newSingleThreadExecutor()
@@ -20,6 +28,32 @@ internal class ShieldStore(private val dir: File) {
     init {
         dir.mkdirs()
         listsDir.mkdirs()
+        migratePlaintextAiKey()
+    }
+
+    /** Migra cualquier `aiConfig.apiKey` en texto plano previo al almacén cifrado (SEC-07). */
+    private fun migratePlaintextAiKey() {
+        val vault = secretKey ?: return
+        val ai = data.optJSONObject("aiConfig") ?: return
+        val plain = ai.optString("apiKey").trim()
+        if (plain.isEmpty()) return
+        if (vault.set(plain)) {
+            ai.put("apiKey", "")
+            persist()
+        }
+    }
+
+    private fun rehydrateValue(key: String, value: Any): Any {
+        if (key != "aiConfig" || value !is JSONObject) return value
+        val copy = JSONObject(value.toString())
+        val vault = secretKey
+        if (vault != null) {
+            val stored = vault.get()
+            if (stored.isNotEmpty() && copy.optString("apiKey").isEmpty()) {
+                copy.put("apiKey", stored)
+            }
+        }
+        return copy
     }
 
     @Synchronized fun addListener(listener: (JSONObject) -> Unit) { listeners.add(listener) }
@@ -28,13 +62,15 @@ internal class ShieldStore(private val dir: File) {
     @Synchronized fun get(keys: Any?): JSONObject {
         val result = JSONObject()
         when (keys) {
-            null, JSONObject.NULL -> data.keys().forEach { result.put(it, data.get(it)) }
-            is String -> if (data.has(keys)) result.put(keys, data.get(keys))
+            null, JSONObject.NULL -> data.keys().forEach { result.put(it, rehydrateValue(it, data.get(it))) }
+            is String -> if (data.has(keys)) result.put(keys, rehydrateValue(keys, data.get(keys)))
             is JSONArray -> for (i in 0 until keys.length()) {
                 val key = keys.optString(i)
-                if (data.has(key)) result.put(key, data.get(key))
+                if (data.has(key)) result.put(key, rehydrateValue(key, data.get(key)))
             }
-            is JSONObject -> keys.keys().forEach { key -> result.put(key, if (data.has(key)) data.get(key) else keys.get(key)) }
+            is JSONObject -> keys.keys().forEach { key ->
+                result.put(key, if (data.has(key)) rehydrateValue(key, data.get(key)) else keys.get(key))
+            }
         }
         return result
     }
@@ -45,6 +81,20 @@ internal class ShieldStore(private val dir: File) {
             values.keys().forEach { key ->
                 val value = values.get(key)
                 val old = data.opt(key)
+                if (key == "aiConfig" && value is JSONObject && secretKey != null) {
+                    val prevKey = secretKey.get()
+                    val newKey = value.optString("apiKey").trim()
+                    val sanitized = JSONObject(value.toString()).put("apiKey", "")
+                    val changedBody = old == null || old.toString() != sanitized.toString()
+                    val changedKey = prevKey != newKey
+                    if (!changedBody && !changedKey) return@forEach
+                    if (changedKey) secretKey.set(newKey)
+                    val oldWithKey = (old as? JSONObject)?.let { JSONObject(it.toString()).put("apiKey", prevKey) }
+                    val newWithKey = JSONObject(sanitized.toString()).put("apiKey", newKey)
+                    changes.put(key, JSONObject().put("newValue", newWithKey).apply { if (oldWithKey != null) put("oldValue", oldWithKey) })
+                    data.put(key, sanitized)
+                    return@forEach
+                }
                 if (old != null && old.toString() == value.toString()) return@forEach
                 changes.put(key, JSONObject().put("newValue", value).apply { if (old != null) put("oldValue", old) })
                 data.put(key, value)
@@ -58,6 +108,7 @@ internal class ShieldStore(private val dir: File) {
         synchronized(this) {
             for (key in keys) {
                 val old = data.opt(key) ?: continue
+                if (key == "aiConfig") secretKey?.set("")
                 data.remove(key)
                 changes.put(key, JSONObject().put("oldValue", old))
             }
@@ -100,7 +151,10 @@ internal class ShieldStore(private val dir: File) {
     }
 
     fun clearAll() {
-        synchronized(this) { data.keys().asSequence().toList().forEach { data.remove(it) } }
+        synchronized(this) {
+            secretKey?.set("")
+            data.keys().asSequence().toList().forEach { data.remove(it) }
+        }
         listsDir.listFiles()?.forEach { it.delete() }
         persist()
     }

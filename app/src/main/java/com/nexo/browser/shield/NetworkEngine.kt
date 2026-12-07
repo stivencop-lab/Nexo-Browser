@@ -27,7 +27,8 @@ internal class NetworkEngine {
     ) {
         var key: String? = key
         var raw: String? = null
-        var trackingOnly = false
+        var category: FilterLists.ListCategory = FilterLists.ListCategory.GENERAL
+        val trackingOnly: Boolean get() = category == FilterLists.ListCategory.TRACKING
         @Volatile var regex: Pattern? = null
         @Volatile var dead = false
 
@@ -111,6 +112,9 @@ internal class NetworkEngine {
     private val globalExceptionRules = ArrayList<Rule>()
     internal val plainDomains = HashSet<String>()
     private val plainTrackers = HashSet<String>()
+    private val plainAnnoyances = HashSet<String>()
+    private val plainMiners = HashSet<String>()
+    private val plainThreats = HashSet<String>()
     private val popupRules = ArrayList<Rule>()
     private val popupExceptions = ArrayList<Rule>()
     private val importantRules = ArrayList<Rule>()
@@ -292,14 +296,25 @@ internal class NetworkEngine {
         return Pattern.compile(expression, Pattern.CASE_INSENSITIVE)
     }
 
-    fun addRule(rule: Rule?, tracking: Boolean = false): Boolean {
+    fun addRule(
+        rule: Rule?,
+        tracking: Boolean = false,
+        category: FilterLists.ListCategory = if (tracking) FilterLists.ListCategory.TRACKING else FilterLists.ListCategory.GENERAL
+    ): Boolean {
         if (rule == null || rule.pattern.isEmpty()) return false
         val ruleKeyVal = rule.key
         if (badFilters.isNotEmpty() && ruleKeyVal != null && ruleKeyVal in badFilters) return false
         rule.key = null
-        rule.trackingOnly = tracking && !rule.isException
+        val effectiveCat = if (rule.isException) FilterLists.ListCategory.GENERAL else category
+        rule.category = effectiveCat
         val raw = (rule.raw ?: return false).lowercase()
-        val key = if (rule.trackingOnly) "tracker:$raw" else raw
+        val key = when (effectiveCat) {
+            FilterLists.ListCategory.GENERAL -> raw
+            FilterLists.ListCategory.TRACKING -> "tracker:$raw"
+            FilterLists.ListCategory.ANNOYANCES -> "annoyance:$raw"
+            FilterLists.ListCategory.MINERS -> "miner:$raw"
+            FilterLists.ListCategory.THREATS -> "threat:$raw"
+        }
         val keys = ruleKeys ?: HashSet<String>().also { ruleKeys = it }
         if (!keys.add(key)) return false
         rule.raw = null
@@ -317,7 +332,14 @@ internal class NetworkEngine {
             return true
         }
         if (!rule.isException && rule.simpleDomain != null && rule.plain) {
-            (if (rule.trackingOnly) plainTrackers else plainDomains).add(rule.simpleDomain)
+            val bucket = when (effectiveCat) {
+                FilterLists.ListCategory.TRACKING -> plainTrackers
+                FilterLists.ListCategory.ANNOYANCES -> plainAnnoyances
+                FilterLists.ListCategory.MINERS -> plainMiners
+                FilterLists.ListCategory.THREATS -> plainThreats
+                FilterLists.ListCategory.GENERAL -> plainDomains
+            }
+            bucket.add(rule.simpleDomain)
             ruleTotal++
             return true
         }
@@ -438,11 +460,37 @@ internal class NetworkEngine {
         return false
     }
 
-    private fun matchesPlainDomain(hostname: String, tracking: Boolean): Boolean {
-        if (plainDomains.isEmpty() && (!tracking || plainTrackers.isEmpty())) return false
+    private fun categoryEnabled(
+        category: FilterLists.ListCategory,
+        tracking: Boolean,
+        annoyances: Boolean,
+        miners: Boolean
+    ): Boolean = when (category) {
+        FilterLists.ListCategory.GENERAL, FilterLists.ListCategory.THREATS -> true
+        FilterLists.ListCategory.TRACKING -> tracking
+        FilterLists.ListCategory.ANNOYANCES -> annoyances
+        FilterLists.ListCategory.MINERS -> miners
+    }
+
+    private fun matchesPlainDomain(
+        hostname: String,
+        tracking: Boolean,
+        annoyances: Boolean = true,
+        miners: Boolean = true
+    ): Boolean {
+        if (plainDomains.isEmpty() && plainThreats.isEmpty() &&
+            (!tracking || plainTrackers.isEmpty()) &&
+            (!annoyances || plainAnnoyances.isEmpty()) &&
+            (!miners || plainMiners.isEmpty())
+        ) return false
         var candidate = hostname
         while (candidate.isNotEmpty()) {
-            if (candidate in plainDomains || (tracking && candidate in plainTrackers)) return true
+            if (candidate in plainDomains ||
+                candidate in plainThreats ||
+                (tracking && candidate in plainTrackers) ||
+                (annoyances && candidate in plainAnnoyances) ||
+                (miners && candidate in plainMiners)
+            ) return true
             val dot = candidate.indexOf('.')
             if (dot == -1) return false
             candidate = candidate.substring(dot + 1)
@@ -480,8 +528,13 @@ internal class NetworkEngine {
     }
 
     fun shouldBlock(
-        url: String?, requestType: String, documentUrl: String?, countBlocked: Boolean = true,
-        tracking: Boolean = true
+        url: String?,
+        requestType: String,
+        documentUrl: String?,
+        countBlocked: Boolean = true,
+        tracking: Boolean = true,
+        annoyances: Boolean = true,
+        miners: Boolean = true
     ): Boolean {
         if (url.isNullOrEmpty()) return false
         val hostname = UrlParts.host(url) ?: return false
@@ -492,14 +545,14 @@ internal class NetworkEngine {
         if (requestType == "popup") {
             for (i in 0 until popupExceptions.size) {
                 val rule = popupExceptions[i]
-                if ((tracking || !rule.trackingOnly) &&
+                if (categoryEnabled(rule.category, tracking, annoyances, miners) &&
                     matchOptions(rule, BIT_POPUP, isThirdParty, documentDomain) &&
                     (if (rule.simpleDomain != null) hostnameMatches(hostname, rule.simpleDomain) else test(rule, url))
                 ) return false
             }
             for (i in 0 until popupRules.size) {
                 val rule = popupRules[i]
-                if ((tracking || !rule.trackingOnly) &&
+                if (categoryEnabled(rule.category, tracking, annoyances, miners) &&
                     matchOptions(rule, BIT_POPUP, isThirdParty, documentDomain) &&
                     (if (rule.simpleDomain != null) hostnameMatches(hostname, rule.simpleDomain) else test(rule, url))
                 ) return true
@@ -508,7 +561,7 @@ internal class NetworkEngine {
 
         // `$important` gana a cualquier excepción (opciones O(1) antes de regex RE2J).
         if (importantTrie != null && anyDomainRule(hostname, importantTrie) { rule ->
-                (tracking || !rule.trackingOnly) &&
+                categoryEnabled(rule.category, tracking, annoyances, miners) &&
                     matchOptions(rule, typeBit, isThirdParty, documentDomain) &&
                     (rule.simpleDomain != null || test(rule, url))
             }) {
@@ -517,7 +570,7 @@ internal class NetworkEngine {
         }
         for (i in 0 until importantRules.size) {
             val rule = importantRules[i]
-            if ((tracking || !rule.trackingOnly) &&
+            if (categoryEnabled(rule.category, tracking, annoyances, miners) &&
                 matchOptions(rule, typeBit, isThirdParty, documentDomain) &&
                 (rule.simpleDomain != null || test(rule, url))
             ) {
@@ -551,13 +604,14 @@ internal class NetworkEngine {
             }
         }
 
-        if (matchesPlainDomain(hostname, tracking)) {
+        if (matchesPlainDomain(hostname, tracking, annoyances, miners)) {
             if (countBlocked) recordBlocked()
             return true
         }
 
         if (anyDomainRule(hostname, domainTrie) { rule ->
-                (tracking || !rule.trackingOnly) && matchOptions(rule, typeBit, isThirdParty, documentDomain)
+                categoryEnabled(rule.category, tracking, annoyances, miners) &&
+                    matchOptions(rule, typeBit, isThirdParty, documentDomain)
             }) {
             if (countBlocked) recordBlocked()
             return true
@@ -567,7 +621,7 @@ internal class NetworkEngine {
             val rules = tokenIndex[tokens[i]] ?: continue
             for (j in 0 until rules.size) {
                 val rule = rules[j]
-                if ((tracking || !rule.trackingOnly) &&
+                if (categoryEnabled(rule.category, tracking, annoyances, miners) &&
                     matchOptions(rule, typeBit, isThirdParty, documentDomain) &&
                     test(rule, url)
                 ) {
