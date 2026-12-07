@@ -456,6 +456,7 @@ class SettingsActivity : Activity() {
             })
         }
         renderChrome()
+        val livePalette = ThemeManager.palette(this)
         val navCard = navMode.parent as ViewGroup
         val navIdx = navCard.indexOfChild(navMode)
         val navTitle = navCard.getChildAt(navIdx - 1) as? TextView
@@ -463,6 +464,8 @@ class SettingsActivity : Activity() {
             text = "Barra inferior"
             textSize = 14f
             tag = "muted"
+            typeface = NexoUi.regular(this@SettingsActivity)
+            setTextColor(livePalette.muted)
             setPadding(0, NexoUi.dp(this@SettingsActivity, 6f), 0, NexoUi.dp(this@SettingsActivity, 8f))
         }, (navIdx - 1).coerceAtLeast(0))
         navCard.addView(chromeHolder, navIdx, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
@@ -472,6 +475,8 @@ class SettingsActivity : Activity() {
             text = "Intensidad del cristal"
             textSize = 14f
             tag = "muted"
+            typeface = NexoUi.regular(this@SettingsActivity)
+            setTextColor(livePalette.muted)
             setPadding(0, NexoUi.dp(this@SettingsActivity, 6f), 0, NexoUi.dp(this@SettingsActivity, 8f))
         }
         val glassHolder = android.widget.FrameLayout(this)

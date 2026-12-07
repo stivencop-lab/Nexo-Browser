@@ -295,8 +295,14 @@ object NexoReader {
         dialog.window?.apply {
             setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
             addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
-            statusBarColor = p.background
-            navigationBarColor = p.surface
+            androidx.core.view.WindowCompat.setDecorFitsSystemWindows(this, false)
+            statusBarColor = android.graphics.Color.TRANSPARENT
+            navigationBarColor = android.graphics.Color.TRANSPARENT
+            val lightBars = !ThemeManager.isDark(activity)
+            androidx.core.view.WindowCompat.getInsetsController(this, decorView).apply {
+                isAppearanceLightStatusBars = lightBars
+                isAppearanceLightNavigationBars = lightBars
+            }
         }
 
         val root = LinearLayout(activity).apply {
@@ -305,11 +311,21 @@ object NexoReader {
         }
 
         // --- Barra superior ---
+        val topBarPad = NexoUi.dp(activity, 8f)
         val topBar = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(NexoUi.dp(activity, 8f), NexoUi.dp(activity, 8f), NexoUi.dp(activity, 8f), NexoUi.dp(activity, 8f))
+            setPadding(topBarPad, topBarPad, topBarPad, topBarPad)
             background = ThemeManager.barBackground(activity, lineOnTop = false)
+        }
+        androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
+            val bars = insets.getInsets(
+                androidx.core.view.WindowInsetsCompat.Type.systemBars() or
+                    androidx.core.view.WindowInsetsCompat.Type.displayCutout()
+            )
+            topBar.setPadding(topBarPad + bars.left, topBarPad + bars.top, topBarPad + bars.right, topBarPad)
+            v.setPadding(0, 0, 0, bars.bottom)
+            insets
         }
         val backBtn = ImageButton(activity).apply {
             setImageResource(R.drawable.ic_nav_back)
@@ -360,7 +376,7 @@ object NexoReader {
             isClickable = true
             isFocusable = true
         }
-        val btnPx = NexoUi.dp(activity, 44f)
+        val btnPx = NexoUi.dp(activity, 48f)
         topBar.addView(backBtn, LinearLayout.LayoutParams(btnPx, btnPx))
         topBar.addView(titleCol, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         topBar.addView(saveBtn, LinearLayout.LayoutParams(btnPx, btnPx).apply { marginEnd = NexoUi.dp(activity, 4f) })
