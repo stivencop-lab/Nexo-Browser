@@ -360,7 +360,7 @@ class MainActivity :
         val chipsVisible = miniPlayerButton.visibility == View.VISIBLE ||
             playerButton.visibility == View.VISIBLE ||
             captionsButton.visibility == View.VISIBLE
-        val narrowScreen = resources.displayMetrics.widthPixels < NexoUi.dp(this, 440f)
+        val narrowScreen = currentWindowWidthPx() < NexoUi.dp(this, 440f)
         val agentLive = com.nexo.browser.ai.NexoAiController.snapshot().activeAgentRequest != null
         val pillLift = if (chipsVisible && narrowScreen && agentLive) {
             lift + (videoChips.height.takeIf { it > 0 } ?: NexoUi.dp(this, 44f)) + NexoUi.dp(this, 8f)
@@ -397,7 +397,7 @@ class MainActivity :
         val chipsVisible = miniPlayerButton.visibility == View.VISIBLE ||
             playerButton.visibility == View.VISIBLE ||
             captionsButton.visibility == View.VISIBLE
-        val narrowScreen = resources.displayMetrics.widthPixels < NexoUi.dp(this, 440f)
+        val narrowScreen = currentWindowWidthPx() < NexoUi.dp(this, 440f)
         val agentLive = com.nexo.browser.ai.NexoAiController.snapshot().activeAgentRequest != null
         nexoAiPill.setCompact(!agentLive && (collapsed || (chipsVisible && narrowScreen)))
         nexoAiPill.setChromeOffsetY(dropPx, animated = animated)
@@ -3367,10 +3367,15 @@ class MainActivity :
         themeKey = ThemeManager.themeKey(this, config)
     }
 
+    private fun currentWindowWidthPx(): Int =
+        (if (::root.isInitialized) root.width else 0).takeIf { it > 0 }
+            ?: window?.decorView?.width?.takeIf { it > 0 }
+            ?: resources.displayMetrics.widthPixels
+
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         if (MigrationMode.enabled(this)) return
-        // La Activity gestiona la rotación y cambios de modo claro/oscuro del sistema sin destruirse
+        // La Activity gestiona la rotación, pantalla dividida y cambios de tema sin destruirse
         // (evita recrear sesiones Chromium y recargar páginas abiertas).
         com.nexo.browser.engine.Engines.current.onConfigurationChanged(this, newConfig)
         ViewCompat.requestApplyInsets(findViewById(android.R.id.content))
@@ -3381,6 +3386,30 @@ class MainActivity :
             styleChromeGlass()
             if (BrowserPrefs.isNexoHome(TabManager.activeTab()?.url)) {
                 startPage.render(TabManager.activeTab()?.isPrivate == true)
+            }
+            webBackdrop?.markDirty()
+        }
+        if (::root.isInitialized) {
+            root.post {
+                if (!isFinishing && !isDestroyed) {
+                    layoutEdgeToEdge()
+                    syncFloatingControls(animated = false)
+                }
+            }
+        }
+    }
+
+    override fun onMultiWindowModeChanged(isInMultiWindowMode: Boolean, newConfig: Configuration) {
+        super.onMultiWindowModeChanged(isInMultiWindowMode, newConfig)
+        if (MigrationMode.enabled(this)) return
+        ViewCompat.requestApplyInsets(findViewById(android.R.id.content))
+        if (::root.isInitialized) {
+            root.post {
+                if (!isFinishing && !isDestroyed) {
+                    layoutEdgeToEdge()
+                    syncFloatingControls(animated = false)
+                    webBackdrop?.markDirty()
+                }
             }
         }
     }
