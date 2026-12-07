@@ -208,7 +208,7 @@ class CefriumEngineSession internal constructor(
                 browser = null
             } else {
                 val old = boundActivity.get()
-                if (old === activity || (old != null && !old.isDestroyed)) return current
+                if (old === activity || (old != null && !old.isFinishing && !old.isDestroyed)) return current
                 // La Activity de este navegador ya no existe (recreada por un cambio de
                 // configuración, pantalla dividida, plegable): el navegador pasa a la nueva
                 // con su documento, scripts y medios (Cefrium 0.23.0, moveToActivity).
@@ -262,6 +262,7 @@ class CefriumEngineSession internal constructor(
     }
 
     private fun setUp(target: CefriumBrowser, activity: Activity?) {
+        if (target.isClosed) return
         browser = target
         boundActivity = WeakReference(activity)
         CefriumEngine.bind(target, this)
@@ -391,16 +392,22 @@ class CefriumEngineSession internal constructor(
         }
     }
 
+    private fun logHost(url: String?): String = when {
+        params.contextId != null -> "[burner]"
+        isPrivate -> "[privada]"
+        else -> url?.let { com.nexo.browser.shield.UrlParts.host(it) } ?: "?"
+    }
+
     private fun applyZoomFor(target: CefriumBrowser, url: String?) {
         if (target.isClosed) return
-        val percent = com.nexo.browser.SiteZoomStore.effectivePercent(appContext, url)
+        val percent = if (isPrivate) 100 else com.nexo.browser.SiteZoomStore.effectivePercent(appContext, url)
         runCatching { target.setZoomLevel(com.nexo.browser.SiteControlModel.zoomPercentToCefriumLevel(percent)) }
     }
 
     /** Aplica y guarda un nivel de zoom por sitio (75%–200%) en la sesión activa. */
     fun setSiteZoom(url: String?, percent: Int) {
         val host = com.nexo.browser.SiteControlModel.hostOf(url ?: currentUrl)
-        if (host.isNotEmpty()) com.nexo.browser.SiteZoomStore.set(appContext, host, percent)
+        if (!isPrivate && host.isNotEmpty()) com.nexo.browser.SiteZoomStore.set(appContext, host, percent)
         onMain {
             val target = liveBrowser() ?: return@onMain
             runCatching { target.setZoomLevel(com.nexo.browser.SiteControlModel.zoomPercentToCefriumLevel(percent)) }
@@ -538,7 +545,10 @@ class CefriumEngineSession internal constructor(
                     ?: boundActivity.get()?.takeIf { !it.isFinishing && !it.isDestroyed }
                 when (id) {
                     R.id.nexo_sel_ask_ai -> {
-                        if (act != null) {
+                        val tab = TabManager.allTabs().firstOrNull { it.session === this@CefriumEngineSession }
+                        if (tab?.networkProfile?.let { it.type != "direct" } == true) {
+                            TabManager.notifyMessage("Nexo AI está desactivado en pestañas con proxy para evitar fugas de red.")
+                        } else if (act != null) {
                             val snippet = selected.take(1200)
                             com.nexo.browser.ai.NexoAiSheet.show(
                                 act,
@@ -932,6 +942,7 @@ class CefriumEngineSession internal constructor(
         }
         val request = EngineLoadRequest(url, hasUserGesture = true, isDirectNavigation = false, opensNewWindow = true)
         fun adopt() {
+            if (closed || popup.isClosed) return drop()
             val opener = this.observer ?: return drop()
             CefriumEngine.adopting = popup to url
             val session = try {
@@ -955,8 +966,23 @@ class CefriumEngineSession internal constructor(
         /** Navegación de la página principal: solo HTTPS, decisión de Nexo y URL sin rastreo. True la cancela. */
         override fun onBeforeNavigate(browser: CefriumBrowser, request: CefriumNavigationRequest): Boolean {
             if (TabRouting.preparing(this@CefriumEngineSession)) return true
-            if (!request.isForMainFrame) return false
             val url = request.url ?: return false
+            if (!request.isForMainFrame) {
+                // Cefrium 0.23.0 abre esquemas externos también desde iframes: enrutarlos siempre por ExternalApps
+                // (sanitización, aviso en privadas/Burner, gesto de usuario y supresión de auto-PiP).
+                if (com.nexo.browser.UrlSafety.isExternalAppUrl(url)) {
+                    val observer = observer ?: return true
+                    val load = EngineLoadRequest(
+                        uri = url,
+                        hasUserGesture = request.hasGesture(),
+                        isDirectNavigation = false,
+                        opensNewWindow = false
+                    )
+                    observer.onLoadRequest(this@CefriumEngineSession, load) {}
+                    return true
+                }
+                return false
+            }
             // Esquema oscuro del sitio de destino antes de que llegue su documento (también tras redirecciones).
             if (!ExtensionStoreResolver.usesStoreDesktopProfile(url)) storeDesktopOptOut = false
             applyUserAgent(browser, url)
@@ -1019,7 +1045,7 @@ class CefriumEngineSession internal constructor(
             docGen.incrementAndGet()
             loadStartedAtMs = android.os.SystemClock.uptimeMillis()
             EngineDiagnostics.recordDocumentLoad()
-            EngineDiagnostics.log("carga iniciada: ${url?.let { com.nexo.browser.shield.UrlParts.host(it) } ?: "?"}")
+            EngineDiagnostics.log("carga iniciada: ${logHost(url)}")
             // Documento nuevo: sus medios y sus marcos los volverá a informar el puente.
             onMediaState(active = false, playing = false, title = null)
             com.nexo.browser.PageBridge.onNewDocument(this@CefriumEngineSession)
@@ -1068,13 +1094,13 @@ class CefriumEngineSession internal constructor(
 
         override fun onLoadError(browser: CefriumBrowser, error: CefriumLoadError) {
             mainFrameError = true
-            // Solo el host: la URL completa puede llevar datos personales.
-            val host = error.failedUrl?.let { com.nexo.browser.shield.UrlParts.host(it) } ?: "?"
+            // Solo el host (y nunca en pestañas privadas o Burner).
+            val host = logHost(error.failedUrl)
             EngineDiagnostics.log("error de carga ${error.errorCode} (${error.description}) en $host")
         }
 
         override fun onRenderProcessUnresponsive(browser: CefriumBrowser) {
-            val host = currentUrl?.let { com.nexo.browser.shield.UrlParts.host(it) } ?: "?"
+            val host = logHost(currentUrl)
             EngineDiagnostics.log("pestaña sin respuesta en $host")
             main.post {
                 if (closed || this@CefriumEngineSession.browser !== browser) return@post
@@ -1086,7 +1112,7 @@ class CefriumEngineSession internal constructor(
         }
 
         override fun onRenderProcessResponsive(browser: CefriumBrowser) {
-            val host = currentUrl?.let { com.nexo.browser.shield.UrlParts.host(it) } ?: "?"
+            val host = logHost(currentUrl)
             EngineDiagnostics.log("pestaña volvió a responder en $host")
             main.post { unresponsiveNotified = false }
         }
@@ -1232,7 +1258,7 @@ class CefriumEngineSession internal constructor(
             val file = CefriumFileDownload(url, target, item.suggestedName, item.mimeType, replayable)
             val scope = com.nexo.browser.SitePermissionStore.scope(isPrivate, params.contextId)
             val progress = com.nexo.browser.DownloadStore.startNative(appContext, item.suggestedName, item.totalBytes, scope) {
-                if (!browser.isClosed) browser.cancelDownload(item.id)
+                runCatching { if (!browser.isClosed) browser.cancelDownload(item.id) }
             }
             files[item.id] = NativeDownload(file, progress)
             try {
@@ -1251,6 +1277,9 @@ class CefriumEngineSession internal constructor(
         override fun onDownloadUpdated(browser: CefriumBrowser, item: CefriumBrowser.DownloadItem) {
             if (browser !== this@CefriumEngineSession.browser) return
             val pending = files[item.id] ?: return
+            if (item.totalBytes > 0L && pending.progress.total <= 0L) {
+                pending.progress.total = item.totalBytes
+            }
             pending.progress.received.set(item.receivedBytes.coerceAtLeast(0))
             when {
                 item.isComplete -> {
