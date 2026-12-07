@@ -44,8 +44,25 @@ class DownloadsActivity : Activity() {
             // En privado los archivos solo se alcanzan desde esta lista: vaciarla también los borra.
             text = if (privateScope == null) "Limpiar lista" else "Borrar todo"
             setOnClickListener {
-                DownloadStore.clearList(this@DownloadsActivity, privateScope)
-                refresh()
+                if (entries.isEmpty()) return@setOnClickListener
+                val title = if (privateScope == null) "¿Limpiar la lista de descargas?" else "¿Borrar todas las descargas privadas?"
+                val msg = if (privateScope == null) {
+                    "Se quitarán de esta lista sin borrar los archivos descargados del teléfono."
+                } else {
+                    "Se eliminarán definitivamente ${entries.size} archivos privados del almacenamiento."
+                }
+                AlertDialog.Builder(this@DownloadsActivity)
+                    .setTitle(title)
+                    .setMessage(msg)
+                    .setNegativeButton("Cancelar", null)
+                    .setPositiveButton(if (privateScope == null) "Limpiar" else "Borrar todo") { _, _ ->
+                        DownloadStore.clearList(this@DownloadsActivity, privateScope)
+                        refresh()
+                    }
+                    .create().also { dialog ->
+                        WindowPrivacy.protect(dialog.window, privateScope != null)
+                        dialog.show()
+                    }
             }
         }
 
@@ -146,7 +163,32 @@ class DownloadsActivity : Activity() {
             Toast.makeText(this, "El archivo ya no existe", Toast.LENGTH_SHORT).show()
             return
         }
+        val lowerName = file.name.lowercase()
+        val isApkFile = lowerName.endsWith(".apk") || lowerName.endsWith(".apkm") || lowerName.endsWith(".xapk")
+        val rawMime = entry.mimeType.ifBlank { "application/octet-stream" }
+        val isApkMime = rawMime.equals("application/vnd.android.package-archive", ignoreCase = true)
+        if (isApkFile || isApkMime) {
+            val safeMime = if (isApkFile) "application/vnd.android.package-archive" else "application/octet-stream"
+            if (!isApkFile) {
+                launchFileView(file, safeMime)
+                return
+            }
+            val origin = entry.sourceUrl.takeIf { it.isNotBlank() }?.let { UrlSafety.stripCredentials(it) } ?: "Origen desconocido"
+            AlertDialog.Builder(this)
+                .setTitle("Instalar paquete externo")
+                .setMessage("Nexo no ha verificado la firma de «${entry.fileName}».\n\nOrigen: $origin\n\nInstálalo solo si confías en su procedencia.")
+                .setNegativeButton("Cancelar", null)
+                .setPositiveButton("Continuar") { _, _ -> launchFileView(file, safeMime) }
+                .create().also { dialog ->
+                    WindowPrivacy.protect(dialog.window, privateScope != null)
+                    dialog.show()
+                }
+            return
+        }
+        launchFileView(file, rawMime)
+    }
 
+    private fun launchFileView(file: java.io.File, mime: String) {
         runCatching {
             val uri = FileProvider.getUriForFile(
                 this,
@@ -155,10 +197,7 @@ class DownloadsActivity : Activity() {
             )
 
             val intent = Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(
-                    uri,
-                    entry.mimeType.ifBlank { "application/octet-stream" }
-                )
+                setDataAndType(uri, mime)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
 
@@ -184,7 +223,7 @@ class DownloadsActivity : Activity() {
                 val clean = com.nexo.browser.shield.ShieldPolicy.stripTrackingParams(UrlSafety.stripCredentials(entry.sourceUrl))
                     ?: UrlSafety.stripCredentials(entry.sourceUrl)
                 val cm = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                cm.setPrimaryClip(ClipboardPrivacy.plainText("Origen de descarga", clean, sensitive = false))
+                cm.setPrimaryClip(ClipboardPrivacy.plainText("Origen de descarga", clean, sensitive = privateScope != null))
                 Toast.makeText(this, "Enlace copiado", Toast.LENGTH_SHORT).show()
             }
         }

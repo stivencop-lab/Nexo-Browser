@@ -211,12 +211,40 @@ object BurnerMailbox {
                             copy(activity, "Código", code, "Código copiado.")
                         })
                     }
+                    lateinit var messageDialog: Dialog
                     content.addView(TextView(activity).apply {
-                        this.text = text; textSize = 14.5f; setTextColor(p.text); setTextIsSelectable(true)
+                        val spannable = android.text.SpannableString(text)
+                        android.text.util.Linkify.addLinks(spannable, android.text.util.Linkify.WEB_URLS)
+                        val spans = spannable.getSpans(0, spannable.length, android.text.style.URLSpan::class.java)
+                        for (span in spans) {
+                            val start = spannable.getSpanStart(span)
+                            val end = spannable.getSpanEnd(span)
+                            val flags = spannable.getSpanFlags(span)
+                            val targetUrl = span.url
+                            spannable.removeSpan(span)
+                            spannable.setSpan(object : android.text.style.ClickableSpan() {
+                                override fun onClick(widget: View) {
+                                    if (!UrlSafety.isWebUrl(targetUrl)) return
+                                    val burnerTab = TabManager.allTabs().firstOrNull { it.burnerId == id }
+                                    runCatching { messageDialog.dismiss() }
+                                    runCatching { dialog.dismiss() }
+                                    TabManager.createTab(
+                                        url = targetUrl,
+                                        isPrivate = true,
+                                        activate = true,
+                                        groupName = burnerTab?.groupName ?: "Burner",
+                                        burnerId = id,
+                                        networkProfile = burnerTab?.networkProfile
+                                    )
+                                }
+                            }, start, end, flags)
+                        }
+                        this.text = spannable
+                        movementMethod = android.text.method.LinkMovementMethod.getInstance()
+                        textSize = 14.5f; setTextColor(p.text); setLinkTextColor(p.accent); setTextIsSelectable(true)
                         setLineSpacing(0f, 1.2f); setPadding(NexoUi.dp(activity, 4f), NexoUi.dp(activity, 8f), NexoUi.dp(activity, 4f), NexoUi.dp(activity, 8f))
-                        android.text.util.Linkify.addLinks(this, android.text.util.Linkify.WEB_URLS)
                     })
-                    val messageDialog = NexoSheets.show(activity, NexoSheets.column(activity,
+                    messageDialog = NexoSheets.show(activity, NexoSheets.column(activity,
                         NexoSheets.header(activity, message.subject.ifBlank { "Sin asunto" }.take(100), message.from), content))
                     track(id, messageDialog)
                 }

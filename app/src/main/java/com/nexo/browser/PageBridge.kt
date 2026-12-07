@@ -95,7 +95,7 @@ object PageBridge {
         if (type == "content_script_gone") {
             state.frames.remove(frame)
             state.offers?.remove(frame)
-            if (state.mainFrame == frame) {
+            if (isMainFrame && state.mainFrame == frame) {
                 state.mainFrame = null
                 state.topConnected = false
             }
@@ -430,7 +430,8 @@ object PageBridge {
         val state = state(cefrium)
         if (active) { if (state.pip == null) state.pip = PipState(resumePlayback, isolateCss) } else state.pip = null
         val pip = state.pip
-        return send(cefrium, pipModeMessage(active, pip?.resume == true, pip?.isolate ?: isolateCss), "top")
+        val target = if (!state.mainVideo && state.videoFrame != null) null else "top"
+        return send(cefrium, pipModeMessage(active, pip?.resume == true, pip?.isolate ?: isolateCss), target)
     }
 
     private fun pipModeMessage(active: Boolean, resume: Boolean, isolate: Boolean) = JSONObject()
@@ -440,7 +441,8 @@ object PageBridge {
         val cefrium = cefrium(session) ?: return false
         val state = state(cefrium)
         state.pip?.let { if (command == "play" || command == "pause") state.pip = it.copy(resume = command == "play") }
-        return send(cefrium, JSONObject().put("type", "pip_command").put("command", command), "top")
+        val target = if (state.mainVideo) "top" else (state.videoFrame ?: "top")
+        return send(cefrium, JSONObject().put("type", "pip_command").put("command", command), target)
     }
 
     /**

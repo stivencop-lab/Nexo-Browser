@@ -55,7 +55,9 @@ class PageChannel {
             ready = if (waiters.isEmpty()) {
                 emptyList()
             } else {
-                val list = waiters.values.map { waiter -> waiter to buildEnvelopeLocked(null, waiter.since, Long.MAX_VALUE) }
+                val list = waiters.values.map { waiter ->
+                    waiter to buildEnvelopeLocked(null, waiter.since, Long.MAX_VALUE, waiter.mainFrame)
+                }
                 waiters.clear()
                 list
             }
@@ -111,7 +113,7 @@ class PageChannel {
         val immediate = synchronized(lock) {
             when {
                 since < 0L -> JSONObject().put("seq", seq).toString()
-                since < seq -> buildEnvelopeLocked(null, since, Long.MAX_VALUE)
+                since < seq -> buildEnvelopeLocked(null, since, Long.MAX_VALUE, mainFrame)
                 else -> {
                     val rawKey = waiterKey ?: "anon:${++nextAnonWaiter}"
                     val key = if (mainFrame) "main:$rawKey" else "sub:$rawKey"
@@ -138,9 +140,9 @@ class PageChannel {
      * Si el marco acaba de arrancar (`since < 0`), no repite eventos anteriores, pero sí
      * entrega los que su propio mensaje provocó (`n > generatedAfter`).
      */
-    fun envelope(reply: String?, since: Long, generatedAfter: Long = Long.MAX_VALUE): String {
+    fun envelope(reply: String?, since: Long, generatedAfter: Long = Long.MAX_VALUE, mainFrame: Boolean = true): String {
         connected = true
-        return synchronized(lock) { buildEnvelopeLocked(reply, since, generatedAfter) }
+        return synchronized(lock) { buildEnvelopeLocked(reply, since, generatedAfter, mainFrame) }
     }
 
     /**
@@ -154,17 +156,31 @@ class PageChannel {
         return json.toString()
     }
 
-    private fun buildEnvelopeLocked(reply: String?, since: Long, generatedAfter: Long): String {
+    private fun buildEnvelopeLocked(reply: String?, since: Long, generatedAfter: Long, mainFrame: Boolean = true): String {
         val json = JSONObject()
         if (reply != null) json.put("reply", reply)
         json.put("seq", seq)
         val cutoff = if (since >= 0) since else generatedAfter
         if (cutoff < seq) {
             val list = JSONArray()
-            events.forEach { (n, text) -> if (n > cutoff) list.put(text) }
+            events.forEach { (n, text) ->
+                if (n > cutoff && isVisibleToFrame(text, mainFrame)) list.put(text)
+            }
             if (list.length() > 0) json.put("events", list)
         }
         return json.toString()
+    }
+
+    /**
+     * Evita que un iframe de otro origen lea órdenes dirigidas solo al marco principal
+     * (`"to":"top"`, `START_ZAPPER`, `AI_SCAN`) al consultar el canal compartido.
+     */
+    private fun isVisibleToFrame(text: String, mainFrame: Boolean): Boolean {
+        if (mainFrame) return true
+        if ("\"to\":\"top\"" in text || "\"type\":\"START_ZAPPER\"" in text || "\"type\":\"AI_SCAN\"" in text) {
+            return false
+        }
+        return true
     }
 
     /**

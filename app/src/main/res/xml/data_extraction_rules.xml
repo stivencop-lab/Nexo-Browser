@@ -1,15 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <data-extraction-rules>
-    <!-- Excluir claves, perfiles Chromium, historial, descargas, IA y extensiones de backup/transferencia (Android 12+). -->
+    <!-- Excluir claves, perfiles Chromium, historial, descargas, IA, datos por sitio y extensiones de backup/transferencia (Android 12+). -->
     <cloud-backup>
-        <exclude domain="sharedpref" path="nexo_secrets.xml" />
-        <exclude domain="sharedpref" path="nexo_browser_settings.xml" />
-        <exclude domain="sharedpref" path="nexo_ai.xml" />
-        <exclude domain="sharedpref" path="nexo_downloads.xml" />
-        <exclude domain="sharedpref" path="nexo_history.xml" />
-        <exclude domain="root" path="app_cefrium" />
-        <exclude domain="file" path="phantomshield" />
-        <exclude domain="file" path="nxr_extensions" />
+        <exclude domain="root" path="." />
     </cloud-backup>
     <device-transfer>
         <exclude domain="sharedpref" path="nexo_secrets.xml" />
@@ -17,8 +10,19 @@
         <exclude domain="sharedpref" path="nexo_ai.xml" />
         <exclude domain="sharedpref" path="nexo_downloads.xml" />
         <exclude domain="sharedpref" path="nexo_history.xml" />
+        <exclude domain="sharedpref" path="nexo_site_zoom.xml" />
+        <exclude domain="sharedpref" path="nexo_site_permissions.xml" />
+        <exclude domain="sharedpref" path="nexo_media_engine.xml" />
+        <exclude domain="sharedpref" path="nexo_dark_engine.xml" />
+        <exclude domain="sharedpref" path="nexo_malware_scan.xml" />
+        <exclude domain="sharedpref" path="nexo_perf.xml" />
+        <exclude domain="sharedpref" path="nexo_crash_log.xml" />
         <exclude domain="root" path="app_cefrium" />
         <exclude domain="file" path="phantomshield" />
         <exclude domain="file" path="nxr_extensions" />
+        <exclude domain="file" path="nexo_ai" />
+        <exclude domain="file" path="nexo_reader" />
+        <exclude domain="file" path="tab_previews" />
+        <exclude domain="file" path="tabs.json" />
     </device-transfer>
 </data-extraction-rules>

@@ -19,5 +19,12 @@ object BrowsingData {
         Engines.current.clearAllData(app) { ok, message -> finish(ok, message ?: "Datos del motor") }
         HistoryStore.clear(app) { ok -> finish(ok, "Historial") }
         TabPreviewStore.clear(app) { ok -> finish(ok, "Miniaturas") }
+        // Limpiar residuos locales por sitio y cachés de telemetría/iconos.
+        runCatching { SiteZoomStore.clearAll(app) }
+        runCatching { PerfLog.clear(app) }
+        runCatching { java.io.File(app.cacheDir, "site-icons").deleteRecursively() }
+        runCatching { app.getSharedPreferences("nexo_media_engine", Context.MODE_PRIVATE).edit().clear().apply() }
+        runCatching { app.getSharedPreferences("nexo_site_permissions", Context.MODE_PRIVATE).edit().clear().apply() }
+        runCatching { app.getSharedPreferences("nexo_malware_scan", Context.MODE_PRIVATE).edit().clear().apply() }
     }
 }

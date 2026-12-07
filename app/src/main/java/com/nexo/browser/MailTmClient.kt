@@ -80,8 +80,9 @@ class MailTmClient {
                 .firstOrNull { it.optBoolean("isActive", true) && !it.optBoolean("isPrivate", false) }
                 ?.optString("domain")?.takeIf { it.isNotBlank() }
         } ?: error("mail.tm no tiene dominios disponibles.")
-        val entropy = ByteArray(24).also { random.nextBytes(it) }.joinToString("") { "%02x".format(it) }
-        return Registration("nexo${entropy.take(20)}@$domain", entropy)
+        val localEntropy = ByteArray(10).also { random.nextBytes(it) }.joinToString("") { "%02x".format(it) }
+        val passwordEntropy = ByteArray(24).also { random.nextBytes(it) }.joinToString("") { "%02x".format(it) }
+        return Registration("m$localEntropy@$domain", passwordEntropy)
     }
 
     internal fun completeRegistration(registration: Registration): Account {
