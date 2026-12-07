@@ -634,6 +634,7 @@ object NexoAiController {
             var lastCheckpointText = ""
             var lastNextStep = ""
             var currentProgress: Int? = if (longTask) 5 else null
+            var activeHost = logHost
 
             for (stepIdx in 1..effectiveMaxSteps) {
                 if (cancelHandle.isCancelled) break
@@ -693,7 +694,7 @@ object NexoAiController {
                 }
 
                 val aiResp = turnResult.getOrThrow()
-                val toolCall = NexoAiAgent.parseToolCall(aiResp.text, logHost)
+                val toolCall = NexoAiAgent.parseToolCall(aiResp.text, activeHost)
                 if (toolCall == null) {
                     val cleanedFinal = NexoAiRichContent.stripInternalBlocks(aiResp.text)
                         .ifBlank { aiResp.text }
@@ -830,8 +831,23 @@ object NexoAiController {
                 } else {
                     loopHistory += "user" to currentTask
                 }
-                loopHistory += "assistant" to "Ejecuté la herramienta ${toolCall.tool} (${toolCall.reason})."
-                currentTask = NexoAiAgent.wrapToolObservation(toolCall, outcome, stepIdx, effectiveMaxSteps)
+                val argsBrief = toolCall.args.entries.take(3).joinToString(", ") { "${it.key}=${it.value.take(60)}" }
+                loopHistory += "assistant" to "Ejecuté ${toolCall.tool}($argsBrief): ${toolCall.reason}."
+                // Actualizar host activo si el agente navegó a otro sitio
+                val obsUrlMatch = Regex("URL saneada:\\s*(https?://\\S+)").find(outcome.observation)?.groupValues?.getOrNull(1)
+                val navUrl = obsUrlMatch ?: toolCall.args["url"]
+                if (!navUrl.isNullOrBlank()) {
+                    runCatching { java.net.URI(navUrl).host?.lowercase() }.getOrNull()?.takeIf { it.isNotBlank() }?.let {
+                        activeHost = it
+                    }
+                }
+                currentTask = NexoAiAgent.wrapToolObservation(
+                    call = toolCall,
+                    outcome = outcome,
+                    step = stepIdx,
+                    maxSteps = effectiveMaxSteps,
+                    originalGoal = userTask
+                )
                 currentContext = ""
             }
 
