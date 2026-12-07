@@ -174,26 +174,28 @@ object SiteControlSheet {
         val siteDisabled = isWeb && PhantomShield.isSiteDisabled(host)
         val blockedHere = session?.let { PhantomShield.tabBlockedCount(it.shield) } ?: 0
         if (isWeb && host.isNotBlank()) {
-            groupAdd(privacy, NexoUi.switchRow(
-                activity,
-                "PhantomShield",
-                when {
-                    !shieldGlobalOn -> "Desactivado globalmente"
-                    siteDisabled -> "Pausado en este sitio"
-                    blockedHere == 1 -> "1 rastreador bloqueado"
-                    blockedHere > 1 -> "$blockedHere rastreadores bloqueados"
-                    else -> "Activo"
-                },
-                shieldGlobalOn && !siteDisabled
-            ) { on ->
-                if (!PhantomShield.isEnabled() && on) PhantomShield.setEnabled(true)
-                PhantomShield.setSiteDisabled(host, disabled = !on)
-                Toastish.show(activity, if (on) "PhantomShield activado en $host" else "PhantomShield pausado en $host")
-            })
-            val excluded = BrowserPrefs.isNightException(activity, host)
-            groupAdd(page, NexoUi.switchRow(activity, "Tema oscuro", if (excluded) "Colores originales" else DarkEngine.summary(activity), !excluded) { on ->
-                NightMode.toggleSite(activity, host, excluded = !on)
-            })
+            if (!tab.isPrivate) {
+                groupAdd(privacy, NexoUi.switchRow(
+                    activity,
+                    "PhantomShield",
+                    when {
+                        !shieldGlobalOn -> "Desactivado globalmente"
+                        siteDisabled -> "Pausado en este sitio"
+                        blockedHere == 1 -> "1 rastreador bloqueado"
+                        blockedHere > 1 -> "$blockedHere rastreadores bloqueados"
+                        else -> "Activo"
+                    },
+                    shieldGlobalOn && !siteDisabled
+                ) { on ->
+                    if (!PhantomShield.isEnabled() && on) PhantomShield.setEnabled(true)
+                    PhantomShield.setSiteDisabled(host, disabled = !on)
+                    Toastish.show(activity, if (on) "PhantomShield activado en $host" else "PhantomShield pausado en $host")
+                })
+                val excluded = BrowserPrefs.isNightException(activity, host)
+                groupAdd(page, NexoUi.switchRow(activity, "Tema oscuro", if (excluded) "Colores originales" else DarkEngine.summary(activity), !excluded) { on ->
+                    NightMode.toggleSite(activity, host, excluded = !on)
+                })
+            }
             if (session != null) {
                 val mutedNow = session.isAudioMuted()
                 groupAdd(page, NexoUi.switchRow(activity, "Silenciar pestaña", null, mutedNow) { mute ->
@@ -293,10 +295,12 @@ object SiteControlSheet {
             fun applyZoom(next: Int) {
                 zoomPct = SiteControlModel.clampZoomPercent(next)
                 zoomValue.text = "$zoomPct%"
+            zoomValue.contentDescription = "Zoom de $host: $zoomPct por ciento. Toca para restablecer a 100 por ciento"
                 zoomValue.contentDescription = "Zoom de $host: $zoomPct por ciento"
                 session.setSiteZoom(url, zoomPct)
             }
             zoomValue.text = "$zoomPct%"
+            zoomValue.contentDescription = "Zoom de $host: $zoomPct por ciento. Toca para restablecer a 100 por ciento"
             fun step(label: String, desc: String, onClick: () -> Unit) = TextView(activity).apply {
                 text = label
                 textSize = 18f
@@ -333,7 +337,7 @@ object SiteControlSheet {
                         else "Acceso revocado a ${ext.name} en $host")
                 })
             }
-            if (host.isNotBlank()) {
+            if (host.isNotBlank() && !tab.isPrivate) {
                 val aiAllowedHere = NexoAiConfig.isHostAllowed(activity, host)
                 groupAdd(more, NexoUi.switchRow(activity, "Nexo AI en este sitio", null, aiAllowedHere) { allowed ->
                     NexoAiConfig.setHostAllowed(activity, host, allowed)
