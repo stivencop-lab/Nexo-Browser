@@ -145,7 +145,7 @@ class NexoAiBenchmarkView(
             setHintTextColor(p.muted)
             typeface = NexoUi.regular(activity)
             isSingleLine = true
-            minHeight = dp(42f)
+            minHeight = dp(48f)
             setPadding(dp(12f), dp(6f), dp(12f), dp(6f))
             typeface = NexoUi.mono(activity)
             background = ThemeManager.rounded(activity, com.nexo.browser.NexoSheets.groupFill(p), NexoUi.Tokens.RADIUS_CONTROL)
