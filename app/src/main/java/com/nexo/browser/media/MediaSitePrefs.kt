@@ -121,36 +121,54 @@ object MediaSitePrefs {
     fun setDefaultCaptionOffsetMs(context: Context, offsetMs: Int) =
         prefs(context).edit().putInt(KEY_DEFAULT_OFFSET_MS, clampOffsetMs(offsetMs)).apply()
 
+    @Volatile private var cachedSites: Map<String, SiteConfig>? = null
+
+    private fun allSites(context: Context): Map<String, SiteConfig> {
+        cachedSites?.let { return it }
+        val root = runCatching { JSONObject(prefs(context).getString(KEY_SITES, "{}") ?: "{}") }.getOrNull()
+        val out = LinkedHashMap<String, SiteConfig>()
+        root?.keys()?.forEach { host ->
+            root.optJSONObject(host)?.let { out[host] = SiteConfig.fromJson(it) }
+        }
+        val immutable = java.util.Collections.unmodifiableMap(out)
+        cachedSites = immutable
+        return immutable
+    }
+
     fun forSite(context: Context, hostOrUrl: String?): SiteConfig {
         val host = normalizeHost(hostOrUrl)
         if (host.isEmpty()) return SiteConfig(seekStepSec = defaultSeekStep(context), captionOffsetMs = defaultCaptionOffsetMs(context))
-        val root = runCatching { JSONObject(prefs(context).getString(KEY_SITES, "{}") ?: "{}") }.getOrNull()
-        val entry = root?.optJSONObject(host)
-        return if (entry != null) SiteConfig.fromJson(entry)
-        else SiteConfig(seekStepSec = defaultSeekStep(context), captionOffsetMs = defaultCaptionOffsetMs(context))
+        return allSites(context)[host]
+            ?: SiteConfig(seekStepSec = defaultSeekStep(context), captionOffsetMs = defaultCaptionOffsetMs(context))
     }
 
     fun saveSite(context: Context, hostOrUrl: String, config: SiteConfig) {
         val host = normalizeHost(hostOrUrl)
         if (host.isEmpty()) return
-        val root = runCatching { JSONObject(prefs(context).getString(KEY_SITES, "{}") ?: "{}") }.getOrDefault(JSONObject())
+        val next = LinkedHashMap(allSites(context))
         if (config.isDefault()) {
-            root.remove(host)
+            next.remove(host)
         } else {
-            root.put(host, config.toJson())
+            next[host] = config
         }
-        val keys = root.keys().asSequence().toList()
-        if (keys.size > MAX_SITES) {
-            keys.take(keys.size - MAX_SITES).forEach { root.remove(it) }
+        while (next.size > MAX_SITES) {
+            val first = next.keys.firstOrNull() ?: break
+            next.remove(first)
         }
+        val root = JSONObject()
+        next.forEach { (k, v) -> root.put(k, v.toJson()) }
+        cachedSites = java.util.Collections.unmodifiableMap(next)
         prefs(context).edit().putString(KEY_SITES, root.toString()).apply()
     }
 
     fun clearSite(context: Context, hostOrUrl: String) {
         val host = normalizeHost(hostOrUrl)
         if (host.isEmpty()) return
-        val root = runCatching { JSONObject(prefs(context).getString(KEY_SITES, "{}") ?: "{}") }.getOrDefault(JSONObject())
-        root.remove(host)
+        val next = LinkedHashMap(allSites(context))
+        if (next.remove(host) == null) return
+        val root = JSONObject()
+        next.forEach { (k, v) -> root.put(k, v.toJson()) }
+        cachedSites = java.util.Collections.unmodifiableMap(next)
         prefs(context).edit().putString(KEY_SITES, root.toString()).apply()
     }
 }

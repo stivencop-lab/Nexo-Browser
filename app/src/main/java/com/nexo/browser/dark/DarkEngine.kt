@@ -91,15 +91,20 @@ object DarkEngine {
         return parsed.lowercase().removePrefix("www.").take(253)
     }
 
+    @Volatile private var cachedSiteModes: Map<String, String>? = null
+
     fun siteModes(context: Context): Map<String, String> {
+        cachedSiteModes?.let { return it }
         val raw = prefs(context).getString(KEY_SITE_MODES, "{}") ?: "{}"
-        val json = runCatching { JSONObject(raw) }.getOrNull() ?: return emptyMap()
+        val json = runCatching { JSONObject(raw) }.getOrNull() ?: return emptyMap<String, String>().also { cachedSiteModes = it }
         val out = LinkedHashMap<String, String>()
         json.keys().forEach { key ->
             val value = json.optString(key)
             if (key.isNotBlank() && value in VALID_MODES) out[key] = value
         }
-        return out
+        val immutable = java.util.Collections.unmodifiableMap(out)
+        cachedSiteModes = immutable
+        return immutable
     }
 
     fun siteMode(context: Context, hostOrUrl: String?): String? {
@@ -119,7 +124,9 @@ object DarkEngine {
         }
         val trimmed = current.entries.toList().takeLast(MAX_SITE_RULES)
         val out = JSONObject()
-        trimmed.forEach { (k, v) -> out.put(k, v) }
+        val updated = LinkedHashMap<String, String>(trimmed.size)
+        trimmed.forEach { (k, v) -> out.put(k, v); updated[k] = v }
+        cachedSiteModes = java.util.Collections.unmodifiableMap(updated)
         prefs(context).edit().putString(KEY_SITE_MODES, out.toString()).apply()
         if (modeValue == MODE_LIGHT) BrowserPrefs.setNightException(context, host, true)
         else if (modeValue == MODE_DARK || modeValue == MODE_OLED) BrowserPrefs.setNightException(context, host, false)
@@ -256,10 +263,30 @@ object DarkEngine {
         return out
     }
 
-    /** Scripts de arranque con las preferencias actuales. */
+    /** Scripts de arranque con las preferencias actuales (O(N) sin re-parsear JSON por host). */
     fun bootScripts(context: Context): List<BootScript> {
-        val hosts = (BrowserPrefs.nightExceptions(context) + siteModes(context).keys).take(MAX_SITE_RULES * 2)
-        return bootScripts(policyFor(context), hosts.associateWith { policyFor(context, it) })
+        val exceptions = BrowserPrefs.nightExceptions(context)
+        val modes = siteModes(context)
+        val globalMode = mode(context)
+        val strat = strategy(context)
+        val appTheme = BrowserPrefs.theme(context)
+        val sysDark = isSystemDark(context)
+        val global = resolvePolicy(globalMode, strat, appTheme, sysDark, siteExcluded = false, siteOverride = null)
+        val hosts = (exceptions + modes.keys).take(MAX_SITE_RULES * 2)
+        val perSite = LinkedHashMap<String, Policy>(hosts.size)
+        for (rawHost in hosts) {
+            val host = normalizeHost(rawHost)
+            if (host.isEmpty()) continue
+            perSite[rawHost] = resolvePolicy(
+                globalMode = globalMode,
+                strategy = strat,
+                appTheme = appTheme,
+                systemDark = sysDark,
+                siteExcluded = host in exceptions,
+                siteOverride = modes[host]
+            )
+        }
+        return bootScripts(global, perSite)
     }
 
     fun modeLabel(mode: String): String = when (mode) {

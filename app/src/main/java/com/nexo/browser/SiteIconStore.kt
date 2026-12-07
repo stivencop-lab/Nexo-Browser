@@ -25,6 +25,7 @@ object SiteIconStore {
 
     private val worker = Executors.newFixedThreadPool(3)
     private val main = Handler(Looper.getMainLooper())
+    private val pruneCounter = java.util.concurrent.atomic.AtomicInteger(0)
     private val attempted = java.util.concurrent.ConcurrentHashMap<String, Long>()
     private class Lookup {
         val budget = NativeImageNetwork.Budget(9_000)
@@ -123,10 +124,16 @@ object SiteIconStore {
             val icon = runCatching {
                 NativeImageNetwork.fetch(candidate, MAX_ICON_BYTES, "image/*", budget = budget)?.let { decode(it.bytes) }
             }.getOrNull() ?: continue
-            if (icon.width < 8 || icon.height < 8) continue
+            if (icon.width < 8 || icon.height < 8) {
+                icon.recycle()
+                continue
+            }
             val scaled = Bitmap.createScaledBitmap(icon, ICON_PX, ICON_PX, true)
+            if (scaled !== icon) icon.recycle()
             runCatching { cached.outputStream().use { scaled.compress(Bitmap.CompressFormat.PNG, 100, it) } }
-            dir.listFiles()?.sortedByDescending { it.lastModified() }?.drop(200)?.forEach { it.delete() }
+            if (pruneCounter.incrementAndGet() % 20 == 0) {
+                dir.listFiles()?.sortedByDescending { it.lastModified() }?.drop(200)?.forEach { it.delete() }
+            }
             return scaled
         }
         if (!budget.cancelled) attempted[page] = now
