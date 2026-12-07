@@ -14,9 +14,9 @@ import java.util.concurrent.atomic.AtomicLong
  */
 internal class NetworkEngine {
     internal class Rule(
-        val key: String,
-        val flags: Set<String>,
-        val domainOption: String?,
+        key: String,
+        flags: Set<String>,
+        domainOption: String?,
         val plain: Boolean,
         val isException: Boolean,
         val domainAnchor: Boolean,
@@ -25,17 +25,83 @@ internal class NetworkEngine {
         val pattern: String,
         val simpleDomain: String?
     ) {
+        var key: String? = key
         var raw: String? = null
         var trackingOnly = false
         @Volatile var regex: Pattern? = null
         @Volatile var dead = false
-        val important: Boolean get() = "important" in flags
-        val popup: Boolean get() = "popup" in flags
+
+        val includeTypeMask: Int
+        val excludeTypeMask: Int
+        val metaFlags: Int
+        val includedDomains: Array<String>?
+        val excludedDomains: Array<String>?
+
+        val important: Boolean get() = (metaFlags and FLAG_IMPORTANT) != 0
+        val popup: Boolean get() = (metaFlags and FLAG_POPUP) != 0
+        val onlyPopup: Boolean get() = (metaFlags and FLAG_ONLY_POPUP) != 0
+
+        init {
+            var inc = 0
+            var exc = 0
+            var meta = 0
+            for (flag in flags) {
+                when (flag) {
+                    "third-party" -> meta = meta or FLAG_THIRD_PARTY
+                    "~third-party" -> meta = meta or FLAG_FIRST_PARTY
+                    "important" -> meta = meta or FLAG_IMPORTANT
+                    else -> {
+                        val neg = flag.startsWith("~")
+                        val base = if (neg) flag.substring(1) else flag
+                        val bit = typeBit(base)
+                        if (bit != 0) {
+                            if (neg) exc = exc or bit else inc = inc or bit
+                            if (!neg && base == "popup") meta = meta or FLAG_POPUP
+                        }
+                    }
+                }
+            }
+            if ((meta and FLAG_POPUP) != 0 && inc == typeBit("popup")) {
+                meta = meta or FLAG_ONLY_POPUP
+            }
+            includeTypeMask = inc
+            excludeTypeMask = exc
+            metaFlags = meta
+
+            if (domainOption != null) {
+                var incList: ArrayList<String>? = null
+                var excList: ArrayList<String>? = null
+                for (rawDomain in domainOption.split('|')) {
+                    val domain = rawDomain.trim().lowercase()
+                    if (domain.isEmpty()) continue
+                    if (domain.startsWith("~")) {
+                        (excList ?: ArrayList<String>(2).also { excList = it }).add(domain.substring(1))
+                    } else {
+                        (incList ?: ArrayList<String>(2).also { incList = it }).add(domain)
+                    }
+                }
+                includedDomains = incList?.toTypedArray()
+                excludedDomains = excList?.toTypedArray()
+            } else {
+                includedDomains = null
+                excludedDomains = null
+            }
+        }
     }
 
     private class Node {
-        val children = HashMap<String, Node>(2)
-        val rules = ArrayList<Rule>(1)
+        var children: HashMap<String, Node>? = null
+        var rules: ArrayList<Rule>? = null
+
+        fun childOrCreate(label: String): Node {
+            val map = children ?: HashMap<String, Node>(2).also { children = it }
+            return map.getOrPut(label) { Node() }
+        }
+
+        fun addRule(rule: Rule) {
+            val list = rules ?: ArrayList<Rule>(1).also { rules = it }
+            list.add(rule)
+        }
     }
 
     private var domainTrie = Node()
@@ -74,9 +140,10 @@ internal class NetworkEngine {
         return true
     }
 
-    /** Libera el índice de duplicados, que solo hace falta mientras se cargan listas. */
+    /** Libera índices temporales usados solo durante la carga de listas. */
     fun finalizeRules() {
         ruleKeys = null
+        badFilters.clear()
     }
 
     fun init(adDomains: List<String>, trackerDomains: List<String>, popupDomains: List<String>): Int {
@@ -141,7 +208,7 @@ internal class NetworkEngine {
         for (key in options.keys + extraKeys) {
             val baseKey = key.removePrefix("~")
             val supported = baseKey in REQUEST_TYPES || key == "third-party" || key == "~third-party" ||
-                key == "domain" || key == "important"
+                key == "domain" || key == "important" || key == "all"
             if (baseKey in UNSUPPORTED_OPTIONS || !supported) return null
         }
 
@@ -227,7 +294,9 @@ internal class NetworkEngine {
 
     fun addRule(rule: Rule?, tracking: Boolean = false): Boolean {
         if (rule == null || rule.pattern.isEmpty()) return false
-        if (badFilters.isNotEmpty() && rule.key in badFilters) return false
+        val ruleKeyVal = rule.key
+        if (badFilters.isNotEmpty() && ruleKeyVal != null && ruleKeyVal in badFilters) return false
+        rule.key = null
         rule.trackingOnly = tracking && !rule.isException
         val raw = (rule.raw ?: return false).lowercase()
         val key = if (rule.trackingOnly) "tracker:$raw" else raw
@@ -235,7 +304,7 @@ internal class NetworkEngine {
         if (!keys.add(key)) return false
         rule.raw = null
 
-        if (rule.popup && rule.flags.count { it in REQUEST_TYPES } == 1) {
+        if (rule.onlyPopup) {
             (if (rule.isException) popupExceptions else popupRules).add(rule)
             ruleTotal++
             return true
@@ -287,8 +356,14 @@ internal class NetworkEngine {
 
     private fun insert(domain: String, rule: Rule, root: Node) {
         var node = root
-        for (part in domain.split('.').asReversed()) node = node.children.getOrPut(part) { Node() }
-        node.rules.add(rule)
+        var end = domain.length
+        while (end > 0) {
+            val dot = domain.lastIndexOf('.', end - 1)
+            val part = domain.substring(dot + 1, end)
+            node = node.childOrCreate(part)
+            end = dot
+        }
+        node.addRule(rule)
     }
 
     private fun hostnameMatches(hostname: String, ruleDomain: String): Boolean =
@@ -298,53 +373,69 @@ internal class NetworkEngine {
         if (url.isNullOrEmpty() || documentUrl.isNullOrEmpty()) return true
         val a = UrlParts.host(url) ?: return true
         val b = UrlParts.host(documentUrl) ?: return true
-        return siteKey(a) != siteKey(b)
+        return UrlParts.siteOf(a) != UrlParts.siteOf(b)
     }
 
-    private fun matchOptions(rule: Rule, requestType: String, isThirdParty: Boolean, documentDomain: String): Boolean {
-        val flags = rule.flags
-        if ("third-party" in flags && !isThirdParty) return false
-        if ("~third-party" in flags && isThirdParty) return false
-        val mappedType = mapRequestType(requestType)
-        if (mappedType == UNKNOWN) {
-            // Tipo desconocido: las reglas que dependen del tipo no se aplican.
-            if (flags.any { it.removePrefix("~") in REQUEST_TYPES }) return false
+    private fun matchOptions(rule: Rule, mappedTypeBit: Int, isThirdParty: Boolean, documentDomain: String): Boolean {
+        val meta = rule.metaFlags
+        if ((meta and FLAG_THIRD_PARTY) != 0 && !isThirdParty) return false
+        if ((meta and FLAG_FIRST_PARTY) != 0 && isThirdParty) return false
+        val inc = rule.includeTypeMask
+        val exc = rule.excludeTypeMask
+        if (mappedTypeBit == 0) {
+            if ((inc or exc) != 0) return false
         } else {
-            if (flags.any { it in REQUEST_TYPES } && mappedType !in flags) return false
-            if ("~$mappedType" in flags) return false
+            if (inc != 0 && (inc and mappedTypeBit) == 0) return false
+            if ((exc and mappedTypeBit) != 0) return false
         }
-        val domainOption = rule.domainOption
-        if (domainOption != null) {
-            val included = ArrayList<String>()
-            val excluded = ArrayList<String>()
-            for (rawDomain in domainOption.split('|')) {
-                val domain = rawDomain.trim().lowercase()
-                if (domain.isEmpty()) continue
-                if (domain.startsWith("~")) excluded.add(domain.substring(1)) else included.add(domain)
+        val excluded = rule.excludedDomains
+        if (excluded != null) {
+            for (d in excluded) if (hostnameMatches(documentDomain, d)) return false
+        }
+        val included = rule.includedDomains
+        if (included != null) {
+            var matched = false
+            for (d in included) {
+                if (hostnameMatches(documentDomain, d)) { matched = true; break }
             }
-            if (excluded.any { hostnameMatches(documentDomain, it) }) return false
-            if (included.isNotEmpty() && included.none { hostnameMatches(documentDomain, it) }) return false
+            if (!matched) return false
         }
         return true
     }
 
-    private fun mapRequestType(type: String): String = when (type) {
-        "main_frame" -> "document"
-        "sub_frame" -> "subdocument"
-        "script", "image", "stylesheet", "xmlhttprequest", "media", "font", "object", "ping", "websocket", "popup" -> type
-        "beacon" -> "ping"
-        UNKNOWN -> UNKNOWN
-        else -> "other"
+    private fun mapRequestTypeBit(type: String): Int = when (type) {
+        "main_frame" -> BIT_DOCUMENT
+        "sub_frame" -> BIT_SUBDOCUMENT
+        "script" -> BIT_SCRIPT
+        "image" -> BIT_IMAGE
+        "stylesheet" -> BIT_STYLESHEET
+        "xmlhttprequest" -> BIT_XHR
+        "media" -> BIT_MEDIA
+        "font" -> BIT_FONT
+        "object" -> BIT_OBJECT
+        "ping", "beacon" -> BIT_PING
+        "websocket" -> BIT_WEBSOCKET
+        "popup" -> BIT_POPUP
+        UNKNOWN -> 0
+        else -> BIT_OTHER
     }
 
-    private fun findDomainRules(hostname: String, root: Node?): List<Rule> {
-        var node = root ?: return emptyList()
-        var matches: ArrayList<Rule>? = null
-        for (part in hostname.split('.').asReversed()) {
-            node = node.children[part] ?: break
-            if (node.rules.isNotEmpty()) (matches ?: ArrayList<Rule>().also { matches = it }).addAll(node.rules)
+    private inline fun anyDomainRule(hostname: String, root: Node?, predicate: (Rule) -> Boolean): Boolean {
+        var node = root ?: return false
+        var end = hostname.length
+        while (end > 0) {
+            val dot = hostname.lastIndexOf('.', end - 1)
+            val part = hostname.substring(dot + 1, end)
+            node = node.children?.get(part) ?: break
+            val list = node.rules
+            if (list != null) {
+                for (i in 0 until list.size) {
+                    if (predicate(list[i])) return true
+                }
+            }
+            end = dot
         }
-        return matches ?: emptyList()
+        return false
     }
 
     private fun matchesPlainDomain(hostname: String, tracking: Boolean): Boolean {
@@ -359,14 +450,33 @@ internal class NetworkEngine {
         return false
     }
 
-    private fun urlTokens(url: String): Set<String> =
-        url.lowercase().split(NON_WORD).filterTo(LinkedHashSet()) { it.length >= 4 }
-
-    private fun findExceptionRules(hostname: String, tokens: Set<String>): Collection<Rule> {
-        val candidates = LinkedHashSet<Rule>(globalExceptionRules)
-        candidates.addAll(findDomainRules(hostname, exceptionDomainTrie))
-        for (token in tokens) exceptionTokenIndex[token]?.let { candidates.addAll(it) }
-        return candidates
+    /** Extrae tokens alfanuméricos >= 4 caracteres sin compilar/ejecutar Regex.split. */
+    private fun urlTokens(url: String): List<String> {
+        val len = url.length
+        val out = ArrayList<String>(8)
+        var seen: HashSet<String>? = null
+        var start = -1
+        for (i in 0..len) {
+            val isWord = if (i < len) {
+                val c = url[i]
+                (c in 'a'..'z') || (c in 'A'..'Z') || (c in '0'..'9') || c == '_'
+            } else false
+            if (isWord) {
+                if (start < 0) start = i
+            } else if (start >= 0) {
+                if (i - start >= 4) {
+                    val token = url.substring(start, i).lowercase()
+                    if (out.size < 8) {
+                        if (token !in out) out.add(token)
+                    } else {
+                        val set = seen ?: HashSet<String>(16).apply { addAll(out); seen = this }
+                        if (set.add(token)) out.add(token)
+                    }
+                }
+                start = -1
+            }
+        }
+        return out
     }
 
     fun shouldBlock(
@@ -377,31 +487,67 @@ internal class NetworkEngine {
         val hostname = UrlParts.host(url) ?: return false
         val documentDomain = if (documentUrl.isNullOrEmpty()) "" else UrlParts.host(documentUrl) ?: return false
         val isThirdParty = isThirdPartyRequest(url, documentUrl)
+        val typeBit = mapRequestTypeBit(requestType)
 
         if (requestType == "popup") {
-            val matches = { rule: Rule ->
-                (tracking || !rule.trackingOnly) &&
-                (if (rule.simpleDomain != null) hostnameMatches(hostname, rule.simpleDomain) else test(rule, url)) &&
-                    matchOptions(rule, "popup", isThirdParty, documentDomain)
+            for (i in 0 until popupExceptions.size) {
+                val rule = popupExceptions[i]
+                if ((tracking || !rule.trackingOnly) &&
+                    matchOptions(rule, BIT_POPUP, isThirdParty, documentDomain) &&
+                    (if (rule.simpleDomain != null) hostnameMatches(hostname, rule.simpleDomain) else test(rule, url))
+                ) return false
             }
-            if (popupExceptions.any(matches)) return false
-            if (popupRules.any(matches)) return true
+            for (i in 0 until popupRules.size) {
+                val rule = popupRules[i]
+                if ((tracking || !rule.trackingOnly) &&
+                    matchOptions(rule, BIT_POPUP, isThirdParty, documentDomain) &&
+                    (if (rule.simpleDomain != null) hostnameMatches(hostname, rule.simpleDomain) else test(rule, url))
+                ) return true
+            }
         }
 
-        // `$important` gana a cualquier excepción.
-        for (rule in findDomainRules(hostname, importantTrie) + importantRules) {
-            if (!tracking && rule.trackingOnly) continue
-            val hit = rule.simpleDomain != null || test(rule, url)
-            if (hit && matchOptions(rule, requestType, isThirdParty, documentDomain)) {
+        // `$important` gana a cualquier excepción (opciones O(1) antes de regex RE2J).
+        if (importantTrie != null && anyDomainRule(hostname, importantTrie) { rule ->
+                (tracking || !rule.trackingOnly) &&
+                    matchOptions(rule, typeBit, isThirdParty, documentDomain) &&
+                    (rule.simpleDomain != null || test(rule, url))
+            }) {
+            if (countBlocked) recordBlocked()
+            return true
+        }
+        for (i in 0 until importantRules.size) {
+            val rule = importantRules[i]
+            if ((tracking || !rule.trackingOnly) &&
+                matchOptions(rule, typeBit, isThirdParty, documentDomain) &&
+                (rule.simpleDomain != null || test(rule, url))
+            ) {
                 if (countBlocked) recordBlocked()
                 return true
             }
         }
 
+        // Excepciones: iteración directa sin copiar globalExceptionRules a un LinkedHashSet por petición.
+        for (i in 0 until globalExceptionRules.size) {
+            val rule = globalExceptionRules[i]
+            if (matchOptions(rule, typeBit, isThirdParty, documentDomain) &&
+                (rule.simpleDomain != null || test(rule, url))
+            ) return false
+        }
+        if (anyDomainRule(hostname, exceptionDomainTrie) { rule ->
+                matchOptions(rule, typeBit, isThirdParty, documentDomain) &&
+                    (rule.simpleDomain != null || test(rule, url))
+            }) {
+            return false
+        }
+
         val tokens = urlTokens(url)
-        for (rule in findExceptionRules(hostname, tokens)) {
-            if ((rule.simpleDomain != null || test(rule, url)) && matchOptions(rule, requestType, isThirdParty, documentDomain)) {
-                return false
+        for (i in 0 until tokens.size) {
+            val exList = exceptionTokenIndex[tokens[i]] ?: continue
+            for (j in 0 until exList.size) {
+                val rule = exList[j]
+                if (matchOptions(rule, typeBit, isThirdParty, documentDomain) &&
+                    (rule.simpleDomain != null || test(rule, url))
+                ) return false
             }
         }
 
@@ -410,18 +556,21 @@ internal class NetworkEngine {
             return true
         }
 
-        for (rule in findDomainRules(hostname, domainTrie)) {
-            if ((tracking || !rule.trackingOnly) && matchOptions(rule, requestType, isThirdParty, documentDomain)) {
-                if (countBlocked) recordBlocked()
-                return true
-            }
+        if (anyDomainRule(hostname, domainTrie) { rule ->
+                (tracking || !rule.trackingOnly) && matchOptions(rule, typeBit, isThirdParty, documentDomain)
+            }) {
+            if (countBlocked) recordBlocked()
+            return true
         }
 
-        for (token in tokens) {
-            val rules = tokenIndex[token] ?: continue
-            for (rule in rules) {
-                if ((tracking || !rule.trackingOnly) && test(rule, url) &&
-                    matchOptions(rule, requestType, isThirdParty, documentDomain)) {
+        for (i in 0 until tokens.size) {
+            val rules = tokenIndex[tokens[i]] ?: continue
+            for (j in 0 until rules.size) {
+                val rule = rules[j]
+                if ((tracking || !rule.trackingOnly) &&
+                    matchOptions(rule, typeBit, isThirdParty, documentDomain) &&
+                    test(rule, url)
+                ) {
                     if (countBlocked) recordBlocked()
                     return true
                 }
@@ -440,7 +589,7 @@ internal class NetworkEngine {
     fun isDomainBlocked(hostname: String?): Boolean {
         val normalized = hostname.orEmpty().lowercase().removeSuffix(".")
         if (!isValidHostname(normalized)) return false
-        return matchesPlainDomain(normalized, tracking = true) || findDomainRules(normalized, domainTrie).isNotEmpty()
+        return matchesPlainDomain(normalized, tracking = true) || anyDomainRule(normalized, domainTrie) { true }
     }
 
     fun recordBlocked(amount: Long = 1) { blocked.addAndGet(amount.coerceAtLeast(1)) }
@@ -450,6 +599,43 @@ internal class NetworkEngine {
 
     companion object {
         const val UNKNOWN = "unknown"
+
+        private const val BIT_DOCUMENT = 1 shl 0
+        private const val BIT_SUBDOCUMENT = 1 shl 1
+        private const val BIT_SCRIPT = 1 shl 2
+        private const val BIT_IMAGE = 1 shl 3
+        private const val BIT_STYLESHEET = 1 shl 4
+        private const val BIT_XHR = 1 shl 5
+        private const val BIT_MEDIA = 1 shl 6
+        private const val BIT_FONT = 1 shl 7
+        private const val BIT_OBJECT = 1 shl 8
+        private const val BIT_PING = 1 shl 9
+        private const val BIT_WEBSOCKET = 1 shl 10
+        private const val BIT_OTHER = 1 shl 11
+        private const val BIT_POPUP = 1 shl 12
+
+        private const val FLAG_THIRD_PARTY = 1 shl 0
+        private const val FLAG_FIRST_PARTY = 1 shl 1
+        private const val FLAG_IMPORTANT = 1 shl 2
+        private const val FLAG_POPUP = 1 shl 3
+        private const val FLAG_ONLY_POPUP = 1 shl 4
+
+        private fun typeBit(name: String): Int = when (name) {
+            "document" -> BIT_DOCUMENT
+            "subdocument" -> BIT_SUBDOCUMENT
+            "script" -> BIT_SCRIPT
+            "image" -> BIT_IMAGE
+            "stylesheet" -> BIT_STYLESHEET
+            "xmlhttprequest" -> BIT_XHR
+            "media" -> BIT_MEDIA
+            "font" -> BIT_FONT
+            "object" -> BIT_OBJECT
+            "ping" -> BIT_PING
+            "websocket" -> BIT_WEBSOCKET
+            "other" -> BIT_OTHER
+            "popup" -> BIT_POPUP
+            else -> 0
+        }
 
         val REQUEST_TYPES = setOf(
             "document", "subdocument", "script", "image", "stylesheet",
@@ -462,7 +648,8 @@ internal class NetworkEngine {
         )
         private val OPTION_ALIASES = mapOf(
             "popunder" to "popup", "1p" to "~third-party", "3p" to "third-party", "css" to "stylesheet",
-            "frame" to "subdocument", "img" to "image", "xhr" to "xmlhttprequest"
+            "frame" to "subdocument", "img" to "image", "xhr" to "xmlhttprequest",
+            "doc" to "document", "fetch" to "xmlhttprequest"
         )
         private val COMMON_TWO_PART_SUFFIXES = setOf(
             "co.uk", "org.uk", "ac.uk", "com.au", "net.au", "org.au",
