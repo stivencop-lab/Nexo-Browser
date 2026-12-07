@@ -601,7 +601,7 @@ input:focus-visible+.slider,:focus-visible {
 .level-btn.active {
   background: var(--accent);
   color: var(--on-accent);
-  box-shadow: 0 2px 8px color-mix(in srgb,var(--accent) 24%,transparent);
+  box-shadow: 0 2px 8px color-mix(in srgb, var(--accent) 24%, transparent);
 }
 .tools-actions {
   display: flex;
