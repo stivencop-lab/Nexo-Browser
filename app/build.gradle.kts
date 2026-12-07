@@ -16,8 +16,8 @@ android {
         // Cefrium 0.23.0 (Chromium 158) exige Android 10.
         minSdk = 29
         targetSdk = 35
-        versionCode = 86
-        versionName = "0.40.6"
+        versionCode = 87
+        versionName = "0.40.7"
         // Solo la actualización de transición (paquete anterior) entrega sus datos a Nexo nuevo.
         manifestPlaceholders["legacyExport"] = project.hasProperty("nexoTransition").toString()
     }
