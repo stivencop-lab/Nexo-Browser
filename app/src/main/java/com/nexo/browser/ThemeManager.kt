@@ -172,6 +172,8 @@ object ThemeManager {
 
     private var sansCache: Typeface? = null
     private val weighted = HashMap<Int, Typeface>(4)
+    private var monoCache: Typeface? = null
+    private val weightedMono = HashMap<Int, Typeface>(2)
 
     /** Plus Jakarta Sans variable; se resuelve una sola vez por proceso. */
     private fun sans(activity: Activity): Typeface =
@@ -196,8 +198,11 @@ object ThemeManager {
 
     /** JetBrains Mono: solo métricas y latencias, siempre con cifras tabulares. */
     fun fontMono(activity: Activity, weight: Int = 400): Typeface {
-        val base = runCatching { activity.resources.getFont(R.font.jetbrains_mono) }.getOrDefault(Typeface.MONOSPACE)
-        return if (weight == 400) base else Typeface.create(base, weight, false)
+        val base = monoCache ?: runCatching { activity.resources.getFont(R.font.jetbrains_mono) }
+            .getOrDefault(Typeface.MONOSPACE).also { monoCache = it }
+        return if (weight == 400) base else synchronized(weightedMono) {
+            weightedMono.getOrPut(weight) { Typeface.create(base, weight, false) }
+        }
     }
 
     /** Encabezado editorial: SemiBold con tracking -0.025em. */
