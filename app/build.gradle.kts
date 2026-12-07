@@ -45,7 +45,7 @@ android {
             // extrae las librerías una sola vez al instalar.
             useLegacyPackaging = true
             // Nexo solo publica ARM: Cefrium no trae libcef.so para x86/x86_64 y
-            // su plugin rechaza un APK con esas ABI (las aporta androidx.datastore).
+            // su plugin rechaza un APK con esas ABI.
             excludes += listOf("lib/x86/**", "lib/x86_64/**")
         }
     }
@@ -106,7 +106,6 @@ dependencies {
     implementation("com.cefrium:cefrium-native-codecs-armeabi-v7a:0.23.0")
     implementation("androidx.core:core:1.19.1")
     implementation("androidx.documentfile:documentfile:1.1.0")
-    implementation("androidx.datastore:datastore-preferences:1.3.0")
     // Selector de pestañas: tarjetas recicladas y deslizar para cerrar.
     implementation("androidx.recyclerview:recyclerview:1.4.0")
     // HCT / Material color utilities; the browser keeps its native View UI.
