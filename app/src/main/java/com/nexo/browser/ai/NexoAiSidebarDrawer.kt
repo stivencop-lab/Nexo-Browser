@@ -62,7 +62,8 @@ internal class NexoAiSidebarDrawer(
         typeface = NexoUi.medium(activity)
         setTextColor(p.danger)
         gravity = Gravity.CENTER
-        minHeight = dp(40f)
+        minHeight = dp(48f)
+        minWidth = dp(48f)
         setPadding(dp(10f), 0, dp(10f), 0)
         background = ThemeManager.ripple(activity, null, 12f)
         setOnClickListener {
@@ -86,7 +87,7 @@ internal class NexoAiSidebarDrawer(
         setHintTextColor(p.muted)
         isSingleLine = true
         inputType = InputType.TYPE_CLASS_TEXT
-        minHeight = dp(42f)
+        minHeight = dp(48f)
         setPadding(dp(12f), 0, dp(12f), 0)
         background = ThemeManager.rounded(activity, NexoSheets.groupFill(p), NexoUi.Tokens.RADIUS_PILL)
         setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_search, 0, 0, 0)
@@ -125,7 +126,7 @@ internal class NexoAiSidebarDrawer(
         }
         topRow.addView(aperture, LinearLayout.LayoutParams(dp(22f), dp(22f)))
         topRow.addView(brandTitle, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        topRow.addView(closeBtn, LinearLayout.LayoutParams(dp(44f), dp(44f)))
+        topRow.addView(closeBtn, LinearLayout.LayoutParams(dp(48f), dp(48f)))
         addView(topRow)
 
         // Acción principal: Nuevo chat
@@ -336,7 +337,7 @@ internal class NexoAiSidebarDrawer(
         return LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            minimumHeight = dp(44f)
+            minimumHeight = dp(48f)
             setPadding(dp(10f), dp(6f), dp(8f), dp(6f))
             background = ThemeManager.ripple(activity, fill, 14f)
             isClickable = true
@@ -447,7 +448,7 @@ internal class NexoAiSidebarDrawer(
             contentDescription = "Opciones para «${conv.title}»"
             background = ThemeManager.ripple(activity, null, 20f)
             setOnClickListener { NexoAiHistorySheet.options(activity, conv) }
-        }, LinearLayout.LayoutParams(dp(38f), dp(42f)))
+        }, LinearLayout.LayoutParams(dp(48f), dp(48f)))
         return row
     }
 }
