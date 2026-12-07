@@ -25,8 +25,23 @@
     /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g
   ];
 
-  // Mapa volátil de referencias [e1..e35] por ejecución en la página (sin contaminar atributos DOM).
-  const indexedRefs = new Map();
+  // Mapa persistente de referencias [e1..e55] en la página para sobrevivir re-inyecciones del script entre pasos.
+  const indexedRefs = (root && root.__nexoAiPageAgentRefs instanceof Map)
+    ? root.__nexoAiPageAgentRefs
+    : new Map();
+  if (root && typeof root === 'object') {
+    try {
+      if (!(root.__nexoAiPageAgentRefs instanceof Map)) {
+        Object.defineProperty(root, '__nexoAiPageAgentRefs', {
+          value: indexedRefs,
+          writable: false,
+          configurable: true
+        });
+      }
+    } catch (_) {
+      try { root.__nexoAiPageAgentRefs = indexedRefs; } catch (__) {}
+    }
+  }
 
   function redactInlineSecrets(text) {
     let out = String(text || '');
@@ -88,16 +103,26 @@
     return false;
   }
 
-  function sanitizeUrl(rawUrl) {
+  function sanitizeUrl(rawUrl, baseUrl) {
     try {
-      const u = new URL(String(rawUrl || ''));
+      const raw = String(rawUrl || '').trim();
+      if (!raw) return '';
+      let u = baseUrl ? new URL(raw, String(baseUrl)) : new URL(raw);
       if (u.protocol !== 'http:' && u.protocol !== 'https:') return '';
+      // Desenvolver redirecciones limpias de Google Search (/url?q=https://... o /url?url=https://...)
+      if ((u.hostname === 'google.com' || u.hostname.endsWith('.google.com')) && u.pathname === '/url') {
+        const inner = u.searchParams.get('q') || u.searchParams.get('url');
+        if (inner && /^https?:\/\//i.test(inner)) {
+          u = new URL(inner);
+          if (u.protocol !== 'http:' && u.protocol !== 'https:') return '';
+        }
+      }
       u.username = '';
       u.password = '';
       const cleanParams = [];
       u.searchParams.forEach(function(val, key) {
         if (!SENSITIVE_QUERY_KEYS.has(String(key).toLowerCase())) {
-          cleanParams.push([key, val.slice(0, 80)]);
+          cleanParams.push([key, val.slice(0, 120)]);
         }
       });
       u.search = '';
@@ -105,6 +130,78 @@
       return u.toString().slice(0, 400);
     } catch (_) {
       return '';
+    }
+  }
+
+  function normalizeMatchText(text) {
+    let s = String(text || '').toLowerCase().replace(/\s+/g, ' ').trim();
+    try {
+      if (typeof s.normalize === 'function') {
+        s = s.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+      }
+    } catch (_) {}
+    return s;
+  }
+
+  function isInsideChromeLandmark(el) {
+    let cur = el;
+    let depth = 0;
+    while (cur && cur.nodeType === 1 && depth < 14) {
+      const tag = String(cur.tagName || '').toUpperCase();
+      if (tag === 'HEADER' || tag === 'NAV' || tag === 'FOOTER') return true;
+      const role = String((cur.getAttribute && cur.getAttribute('role')) || '').toLowerCase();
+      if (role === 'navigation' || role === 'banner' || role === 'contentinfo') return true;
+      cur = cur.parentElement;
+      depth++;
+    }
+    return false;
+  }
+
+  function isPriorityResultNode(el, href) {
+    if (href && (/\/watch\b|youtu\.be\/|\/shorts\/|\/track\/|\/album\/|\/playlist\b/i.test(href))) return true;
+    let cur = el;
+    let depth = 0;
+    while (cur && cur.nodeType === 1 && depth < 10) {
+      const tag = String(cur.tagName || '').toLowerCase();
+      if (tag === 'main' || tag === 'article' || tag.indexOf('video-renderer') !== -1 ||
+          tag.indexOf('video-with-context') !== -1 || tag.indexOf('compact-video') !== -1) {
+        return true;
+      }
+      const id = String((cur.getAttribute && cur.getAttribute('id')) || '').toLowerCase();
+      if (id === 'search' || id === 'rso' || id === 'contents' || id === 'main') return true;
+      const role = String((cur.getAttribute && cur.getAttribute('role')) || '').toLowerCase();
+      if (role === 'main') return true;
+      cur = cur.parentElement;
+      depth++;
+    }
+    return false;
+  }
+
+  function inspectMediaState(doc) {
+    try {
+      const nodes = doc && doc.querySelectorAll ? doc.querySelectorAll('video, audio') : [];
+      if (!nodes || !nodes.length) return null;
+      let best = null;
+      for (let i = 0; i < nodes.length; i++) {
+        const m = nodes[i];
+        if (!m) continue;
+        const isVideo = String(m.tagName || '').toUpperCase() === 'VIDEO';
+        if (!best || (!m.paused && best.paused) || (isVideo && String(best.tagName || '').toUpperCase() !== 'VIDEO')) {
+          best = m;
+        }
+      }
+      if (!best) return null;
+      return {
+        count: nodes.length,
+        tag: String(best.tagName || 'video').toLowerCase(),
+        playing: best.paused === false && best.ended !== true,
+        paused: best.paused !== false,
+        muted: Boolean(best.muted),
+        currentTime: isFinite(Number(best.currentTime)) ? Math.round(Number(best.currentTime)) : 0,
+        duration: isFinite(Number(best.duration)) ? Math.round(Number(best.duration)) : 0
+      };
+    } catch (_) {
+      return null;
     }
   }
 
@@ -178,10 +275,61 @@
     }
   }
 
+  function queryAllDeep(doc, selector, maxNodes) {
+    const cap = maxNodes || 400;
+    const out = [];
+    const seen = new Set();
+    function collect(rootNode) {
+      if (!rootNode || out.length >= cap) return;
+      try {
+        if (typeof rootNode.querySelectorAll === 'function') {
+          const matched = rootNode.querySelectorAll(selector);
+          for (let i = 0; i < matched.length && out.length < cap; i++) {
+            const m = matched[i];
+            if (m && !seen.has(m)) {
+              seen.add(m);
+              out.push(m);
+            }
+          }
+          // También explorar Shadow DOM abierto (p. ej. componentes web de YouTube móvil)
+          const all = rootNode.querySelectorAll('*');
+          for (let i = 0; i < all.length && out.length < cap; i++) {
+            const sr = all[i] && all[i].shadowRoot;
+            if (sr) collect(sr);
+          }
+        }
+      } catch (_) {}
+    }
+    collect(doc);
+    return out;
+  }
+
+  function cardHeadingForLink(el, win) {
+    try {
+      let cur = el && el.parentElement;
+      let depth = 0;
+      while (cur && cur.nodeType === 1 && depth < 6) {
+        const tag = String(cur.tagName || '').toLowerCase();
+        if (tag.indexOf('video') !== -1 || tag === 'article' || tag === 'li') {
+          const h = cur.querySelector ? cur.querySelector('h1, h2, h3, h4, [aria-label]') : null;
+          if (h) {
+            const t = visibleSubtreeText(h, win, 100) || String((h.getAttribute && h.getAttribute('aria-label')) || '');
+            if (t.trim()) return t.trim();
+          }
+          break;
+        }
+        cur = cur.parentElement;
+        depth++;
+      }
+    } catch (_) {}
+    return '';
+  }
+
   function extractSafeSnapshot(doc, win, maxChars) {
     const budget = Math.max(1000, Math.min(16000, Number(maxChars) || 8000));
     const title = redactInlineSecrets(String((doc && doc.title) || '').replace(/\s+/g, ' ').trim()).slice(0, 200);
-    const url = sanitizeUrl(doc && doc.location ? doc.location.href : '');
+    const baseHref = doc && doc.location ? String(doc.location.href || '') : '';
+    const url = sanitizeUrl(baseHref);
 
     let selection = '';
     try {
@@ -204,7 +352,7 @@
       const as = doc.querySelectorAll ? doc.querySelectorAll('a[href]') : [];
       for (let i = 0; i < as.length && links.length < 20; i++) {
         if (hasHiddenAncestor(as[i], win)) continue;
-        const href = sanitizeUrl(as[i].href || (as[i].getAttribute && as[i].getAttribute('href')));
+        const href = sanitizeUrl(as[i].href || (as[i].getAttribute && as[i].getAttribute('href')), baseHref);
         const text = visibleSubtreeText(as[i], win, 100);
         if (href && text) links.push({ text, href });
       }
@@ -244,36 +392,67 @@
       }
     } catch (_) {}
 
-    // Indexar elementos interactivos seguros [e1..e35] para el Modo Agente.
+    // Indexar elementos interactivos seguros [e1..e55] priorizando contenido principal y resultados de video/búsqueda.
     indexedRefs.clear();
     const interactives = [];
     try {
-      const nodes = doc.querySelectorAll ? doc.querySelectorAll('a[href], button, input, textarea, select') : [];
-      for (let i = 0; i < nodes.length && interactives.length < 35; i++) {
+      const nodes = queryAllDeep(doc, 'a[href], button, input, textarea, select, [role="link"], [role="button"]', 420);
+      const primaryCandidates = [];
+      const secondaryCandidates = [];
+      const chromeCandidates = [];
+      const seenElements = new Set();
+      const seenHrefText = new Set();
+
+      for (let i = 0; i < nodes.length && (primaryCandidates.length + secondaryCandidates.length + chromeCandidates.length) < 220; i++) {
         const el = nodes[i];
-        if (!el || hasHiddenAncestor(el, win)) continue;
+        if (!el || seenElements.has(el) || hasHiddenAncestor(el, win)) continue;
+        seenElements.add(el);
         const tag = String(el.tagName || '').toLowerCase();
         if ((tag === 'input' || tag === 'textarea' || tag === 'select') && isSensitiveField(el)) continue;
+        const href = (tag === 'a' || String((el.getAttribute && el.getAttribute('role')) || '').toLowerCase() === 'link')
+          ? sanitizeUrl(el.href || (el.getAttribute && el.getAttribute('href')), baseHref)
+          : '';
         const text = redactInlineSecrets(
-          visibleSubtreeText(el, win, 80) ||
+          visibleSubtreeText(el, win, 100) ||
           String((el.getAttribute && el.getAttribute('aria-label')) || '') ||
           String((el.getAttribute && el.getAttribute('placeholder')) || '') ||
-          String((el.getAttribute && el.getAttribute('title')) || '')
-        ).replace(/\s+/g, ' ').trim().slice(0, 80);
-        const href = tag === 'a' ? sanitizeUrl(el.href || (el.getAttribute && el.getAttribute('href'))) : '';
+          String((el.getAttribute && el.getAttribute('title')) || '') ||
+          (href ? cardHeadingForLink(el, win) : '')
+        ).replace(/\s+/g, ' ').trim().slice(0, 100);
         const fieldName = String((el.getAttribute && el.getAttribute('name')) || (el.getAttribute && el.getAttribute('id')) || '').trim().slice(0, 60);
-        if (!text && !fieldName) continue;
-        const refId = 'e' + (interactives.length + 1);
-        indexedRefs.set(refId, el);
+        if (!text && !fieldName && !href) continue;
+        const dedupKey = href ? ('href:' + href) : (tag + ':' + fieldName + '|' + text.toLowerCase());
+        if (seenHrefText.has(dedupKey)) continue;
+        seenHrefText.add(dedupKey);
+        const item = { el, tag, text: text || fieldName || href, href, fieldName };
+        if (isPriorityResultNode(el, href)) {
+          primaryCandidates.push(item);
+        } else if (isInsideChromeLandmark(el)) {
+          chromeCandidates.push(item);
+        } else {
+          secondaryCandidates.push(item);
+        }
+      }
+
+      const ordered = primaryCandidates
+        .concat(secondaryCandidates)
+        .concat(chromeCandidates.slice(0, 12))
+        .slice(0, 55);
+      for (let i = 0; i < ordered.length; i++) {
+        const item = ordered[i];
+        const refId = 'e' + (i + 1);
+        indexedRefs.set(refId, item.el);
         interactives.push({
           ref: refId,
-          tag,
-          text: text || fieldName,
-          href,
-          fieldName
+          tag: item.tag,
+          text: item.text,
+          href: item.href,
+          fieldName: item.fieldName
         });
       }
     } catch (_) {}
+
+    const media = inspectMediaState(doc);
 
     const textChunks = [];
     const textBudget = Math.max(800, budget - 2000);
@@ -290,6 +469,7 @@
       tables,
       forms,
       interactives,
+      media,
       scroll: computeScrollInfo(doc, win),
       text: bodyText
     };
@@ -434,20 +614,33 @@
   function clickElement(doc, win, target) {
     const raw = String(target || '').trim();
     if (!raw || !doc) return { ok: false, error: 'Elemento no indicado.' };
+    const baseHref = doc && doc.location ? String(doc.location.href || '') : '';
     let el = indexedRefs.get(raw.toLowerCase()) || null;
+    if (el && typeof doc.contains === 'function') {
+      try { if (!doc.contains(el)) el = null; } catch (_) {}
+    }
     if (!el && doc.querySelectorAll) {
-      const lower = raw.toLowerCase();
-      const nodes = doc.querySelectorAll('a[href], button, input');
+      const normTarget = normalizeMatchText(raw);
+      const nodes = doc.querySelectorAll('a[href], button, input, [role="link"], [role="button"]');
+      let partialMatch = null;
       for (let i = 0; i < nodes.length; i++) {
         const n = nodes[i];
         if (!n || hasHiddenAncestor(n, win)) continue;
-        const txt = (visibleSubtreeText(n, win, 100) ||
-          String((n.getAttribute && n.getAttribute('aria-label')) || '')).toLowerCase();
-        if (txt && (txt === lower || txt.includes(lower))) {
+        const txt = normalizeMatchText(
+          visibleSubtreeText(n, win, 120) ||
+          String((n.getAttribute && n.getAttribute('aria-label')) || '') ||
+          String((n.getAttribute && n.getAttribute('title')) || '')
+        );
+        const href = sanitizeUrl(n.href || (n.getAttribute && n.getAttribute('href')), baseHref);
+        if (txt && txt === normTarget) {
           el = n;
           break;
         }
+        if (!partialMatch && ((txt && txt.includes(normTarget)) || (href && normTarget.length >= 8 && href.toLowerCase().includes(normTarget)))) {
+          partialMatch = n;
+        }
       }
+      if (!el) el = partialMatch;
     }
     if (!el || hasHiddenAncestor(el, win)) return { ok: false, error: 'Elemento no visible o no encontrado.' };
     const tag = String(el.tagName || '').toLowerCase();
@@ -456,11 +649,19 @@
     if ((type === 'submit' || tag === 'button') && formHasSensitiveFields(el)) {
       return { ok: false, error: 'Acción bloqueada sobre formulario con datos sensibles.' };
     }
+    const anchor = tag === 'a'
+      ? el
+      : (typeof el.closest === 'function' ? el.closest('a[href]') : null);
+    const href = anchor ? sanitizeUrl(anchor.href || (anchor.getAttribute && anchor.getAttribute('href')), baseHref) : '';
     try {
       if (typeof el.scrollIntoView === 'function') el.scrollIntoView({ behavior: 'smooth', block: 'center' });
       flashAgentTarget(doc, win, el);
       if (typeof el.click === 'function') el.click();
-      return { ok: true, clicked: (visibleSubtreeText(el, win, 60) || raw).slice(0, 60) };
+      return {
+        ok: true,
+        clicked: (visibleSubtreeText(el, win, 80) || raw).slice(0, 80),
+        href: href
+      };
     } catch (_) {
       return { ok: false, error: 'No se pudo activar el elemento.' };
     }
@@ -508,6 +709,95 @@
     return { ok: true, text: '' };
   }
 
+  /** Controla reproducción directa sobre <video>/<audio> y botones nativos de reproductores (YouTube, etc.). */
+  function controlMedia(doc, win, action) {
+    const act = String(action || '').toLowerCase();
+    if (!doc || !doc.querySelectorAll) return { ok: false, found: false, playing: false };
+    const media = doc.querySelectorAll('video, audio');
+    let target = null;
+    for (let i = 0; i < media.length; i++) {
+      const m = media[i];
+      if (!m) continue;
+      if (!target || (!m.paused && target.paused) || (String(m.tagName || '').toUpperCase() === 'VIDEO' && String(target.tagName || '').toUpperCase() !== 'VIDEO')) {
+        target = m;
+      }
+    }
+    let clickedButton = false;
+    function tryClickPlayButton() {
+      const selectors = [
+        '.ytp-large-play-button',
+        '.ytp-play-button',
+        'button[aria-label*="Play" i]',
+        'button[aria-label*="Reproducir" i]',
+        '[role="button"][aria-label*="Play" i]',
+        '[role="button"][aria-label*="Reproducir" i]'
+      ];
+      for (let i = 0; i < selectors.length; i++) {
+        try {
+          const btn = doc.querySelector ? doc.querySelector(selectors[i]) : null;
+          if (btn && !hasHiddenAncestor(btn, win) && typeof btn.click === 'function') {
+            btn.click();
+            clickedButton = true;
+            return true;
+          }
+        } catch (_) {}
+      }
+      return false;
+    }
+
+    if (act === 'play') {
+      if (target) {
+        try {
+          if (target.muted) target.muted = false;
+          if (typeof target.play === 'function') {
+            const p = target.play();
+            if (p && typeof p.catch === 'function') {
+              p.catch(function() {
+                try {
+                  target.muted = true;
+                  const p2 = target.play();
+                  if (p2 && typeof p2.catch === 'function') p2.catch(function() {});
+                } catch (_) {}
+              });
+            }
+          }
+        } catch (_) {}
+        if (target.paused !== false) tryClickPlayButton();
+        return {
+          ok: true,
+          found: true,
+          playing: target.paused === false,
+          muted: Boolean(target.muted),
+          clickedButton: clickedButton
+        };
+      }
+      if (tryClickPlayButton()) {
+        return { ok: true, found: true, playing: true, muted: false, clickedButton: true };
+      }
+      return { ok: false, found: false, playing: false, clickedButton: false };
+    }
+
+    if (!target) return { ok: false, found: false, playing: false };
+    try {
+      if (act === 'pause' && typeof target.pause === 'function') {
+        target.pause();
+      } else if (act === 'seek_forward') {
+        target.currentTime = Number(target.currentTime || 0) + 10;
+      } else if (act === 'seek_backward') {
+        target.currentTime = Math.max(0, Number(target.currentTime || 0) - 10);
+      }
+      return {
+        ok: true,
+        found: true,
+        playing: target.paused === false,
+        muted: Boolean(target.muted),
+        currentTime: Math.round(Number(target.currentTime || 0))
+      };
+    } catch (_) {
+      return { ok: false, found: true, playing: target.paused === false };
+    }
+  }
+
   /** Ajusta la velocidad de reproducción (0.5x–2.5x) de los elementos <video>/<audio> visibles. */
   function setMediaSpeed(doc, speed) {
     const rate = Math.max(0.5, Math.min(2.5, Number(speed) || 1.0));
@@ -532,6 +822,7 @@
       clickElement,
       scrollPage,
       extractSection,
+      controlMedia,
       setMediaSpeed,
       sanitizeUrl,
       isSensitiveField,
@@ -547,6 +838,7 @@
       clickElement,
       scrollPage,
       extractSection,
+      controlMedia,
       setMediaSpeed,
       sanitizeUrl
     });
