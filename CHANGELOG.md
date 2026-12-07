@@ -2,6 +2,34 @@
 
 Cambios visibles de cada versión de Nexo Browser. Los APK firmados y sus sumas SHA-256 están en [Releases](https://github.com/stivencop-lab/Nexo-Browser/releases).
 
+## [0.40.7] · 2026-12-07
+
+`versionCode 87` · Chromium 158 · Cefrium 0.23.0
+
+### Nexo AI y agente de navegador
+
+- **Agente multipaso en sitios reales (YouTube, música y búsquedas).** Pedirle a Nexo AI que busque una canción o un vídeo en YouTube y lo reproduzca ahora abre directamente la búsqueda dentro de YouTube, lee los resultados reales de la página (incluyendo elementos dentro de Shadow DOM), pulsa el vídeo adecuado y controla la reproducción en lugar de quedarse en Google.
+- **Intención del sitio y estabilidad de acciones.** El agente respeta el sitio pedido explícitamente, codifica bien espacios y acentos en las URL (`%20`), conserva los identificadores `nxN` del DOM entre lectura y clic, e incorpora acciones para controlar reproducción multimedia (`control_media`), volumen (`set_volume`) y tema (`set_theme`). Además, al guardar la clave o proveedor de IA, el aviso de configuración del panel se actualiza al instante.
+
+### Seguridad y privacidad
+
+- **Claves cifradas en Android Keystore.** La clave de clasificación por IA de PhantomShield pasa a guardarse cifrada en Android Keystore, migrando automáticamente cualquier clave previa y eliminando el registro en texto plano.
+- **Endurecimiento del navegador y extensiones.** Se refuerzan el aislamiento de pestañas privadas y Burner (descargas, datos y sesiones), las protecciones anti-SSRF y de esquemas/enlaces, y las validaciones de origen y mensajes entre el puente JavaScript y las extensiones NXR.
+
+### PhantomShield y compatibilidad web
+
+- **Pagos 3-D Secure sin roturas.** Se añaden excepciones transparentes para flujos de verificación bancaria 3-D Secure y se reducen falsos positivos en sitios interactivos.
+- **Listas por categoría y filtrado más ágil.** La sincronización de listas respeta por separado cada categoría activa (incluidos los selectores cosméticos de molestias) y reduce trabajo innecesario en el motor de filtrado.
+
+### Motor, estabilidad y rendimiento
+
+- **Menos bloqueos en el hilo principal.** Se mueven operaciones de almacenamiento fuera del hilo de interfaz, se mejora el ciclo de vida de pestañas y recursos en Cefrium 0.23.0 y se evita la sobrecarga al cerrar muchas pestañas a la vez.
+- **APK más ligero.** Se retira la dependencia `androidx.datastore` sin uso directo (unos 281 KB menos por APK) y se corrigen retenciones innecesarias de memoria.
+
+### Interfaz y accesibilidad
+
+- **Áreas táctiles de 48 dp y pantalla dividida.** Se amplían los objetivos táctiles clave al estándar de 48 dp, se completan etiquetas de accesibilidad y se mejora el comportamiento de paneles y vistas al girar o usar pantalla dividida.
+
 ## [0.40.6] · 2026-12-06
 
 `versionCode 86` · Chromium 158 · Cefrium 0.23.0
@@ -121,6 +149,8 @@ Cambios visibles de cada versión de Nexo Browser. Los APK firmados y sus sumas 
 
 Las notas de versiones anteriores están en cada [release de GitHub](https://github.com/stivencop-lab/Nexo-Browser/releases) y en la documentación histórica: [v0.29.0](docs/VERSION-0.29.0.md), [v0.28.0](docs/VERSION-0.28.0.md) y las [auditorías](docs/README.md#historial).
 
+[0.40.7]: https://github.com/stivencop-lab/Nexo-Browser/releases/tag/v0.40.7
+[0.40.6]: https://github.com/stivencop-lab/Nexo-Browser/releases/tag/v0.40.6
 [0.40.5]: https://github.com/stivencop-lab/Nexo-Browser/releases/tag/v0.40.5
 [0.40.4]: https://github.com/stivencop-lab/Nexo-Browser/releases/tag/v0.40.4
 [0.40.3]: https://github.com/stivencop-lab/Nexo-Browser/releases/tag/v0.40.3
