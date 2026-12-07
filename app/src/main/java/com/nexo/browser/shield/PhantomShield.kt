@@ -271,7 +271,12 @@ object PhantomShield {
         if (started) return
         started = true
         appContext = context.applicationContext
-        store = ShieldStore(File(appContext.filesDir, "phantomshield"))
+        val keyVault = object : ShieldStore.KeyVault {
+            private val keyName = "phantomshield_ai_api_key"
+            override fun get(): String = com.nexo.browser.SecretStore.get(appContext, keyName)
+            override fun set(value: String): Boolean = com.nexo.browser.SecretStore.put(appContext, keyName, value)
+        }
+        store = ShieldStore(File(appContext.filesDir, "phantomshield"), keyVault)
         enabled = appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_ENABLED, true)
         syncBrowserPrefs(appContext)
         readSettings()
@@ -1172,11 +1177,18 @@ object PhantomShield {
             "GET_COSMETIC" -> {
                 if (!effectiveEnabled(topHost)) return disabledCosmetic()
                 val result = rules.cosmetic.forHost(frameHost)
-                val combined = ArrayList<String>(result.selectors.size + 32)
+                val combined = LinkedHashSet<String>(result.selectors.size + 48)
                 combined.add(HIDE_BASE_SELECTOR)
                 combined.addAll(result.selectors)
-                if (settings.annoyancesEnabled && result.generic) {
-                    combined.addAll(ShieldPolicy.ANNOYANCE_COSMETIC_SELECTORS)
+                if (settings.annoyancesEnabled) {
+                    val annoy = rules.annoyanceCosmetic.forHost(frameHost)
+                    for (sel in annoy.selectors) {
+                        if (combined.size >= 420) break
+                        combined.add(sel)
+                    }
+                    if (result.generic) {
+                        combined.addAll(ShieldPolicy.ANNOYANCE_COSMETIC_SELECTORS)
+                    }
                 }
                 if (isMainFrame) {
                     if (tab.isPrivate) {
@@ -1187,13 +1199,20 @@ object PhantomShield {
                     }
                 }
                 JSONObject().put("ok", true).put("enabled", true).put("generic", result.generic).put("injected", false)
-                    .put("selectors", JSONArray(combined))
+                    .put("selectors", JSONArray(combined.toList()))
             }
             "COSMETIC_LOOKUP" -> {
                 if (!effectiveEnabled(topHost)) return disabledCosmetic()
-                val selectors = rules.cosmetic.lookup(frameHost, strings(message.optJSONArray("classes")), strings(message.optJSONArray("ids")))
+                val classes = strings(message.optJSONArray("classes"))
+                val ids = strings(message.optJSONArray("ids"))
+                val baseSelectors = rules.cosmetic.lookup(frameHost, classes, ids)
+                val merged = if (settings.annoyancesEnabled) {
+                    val out = LinkedHashSet<String>(baseSelectors)
+                    out.addAll(rules.annoyanceCosmetic.lookup(frameHost, classes, ids))
+                    out.toList()
+                } else baseSelectors
                 JSONObject().put("ok", true).put("enabled", true).put("generic", true).put("injected", false)
-                    .put("selectors", JSONArray(selectors))
+                    .put("selectors", JSONArray(merged))
             }
             "POPUP_BLOCKED" -> {
                 // Lo informa la página: como mucho uno por segundo, para que no infle el contador.
