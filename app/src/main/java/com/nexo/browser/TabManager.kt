@@ -76,6 +76,10 @@ object TabManager {
         }
     }
 
+    fun detach(target: Listener) {
+        if (listener === target) listener = null
+    }
+
     fun allTabs(): List<BrowserTab> = tabs.toList()
 
     /**
@@ -462,6 +466,72 @@ object TabManager {
         persist()
         if (activate || entry.wasActive) switchTo(tab.id)
         return tab
+    }
+
+    /** Cierra varias pestañas en un solo lote sin crear ni activar sesiones intermedias. */
+    fun closeTabs(ids: Collection<String>) {
+        if (ids.isEmpty()) return
+        val idSet = ids.toHashSet()
+        val removedList = tabs.filter { it.id in idSet }
+        if (removedList.isEmpty()) return
+        val wasActive = removedList.any { it.id == activeId }
+        val firstRemovedIndex = tabs.indexOfFirst { it.id in idSet }.coerceAtLeast(0)
+        val closedBurners = LinkedHashSet<String>()
+        var closedStandardPrivate = false
+        var privateScopeToClear: String? = null
+        val ctx = requireContext()
+
+        for (removed in removedList) {
+            removed.session?.let { SitePermissionPrompts.cancelFor(it) }
+            activationHistory.remove(removed.id)
+            crashTimes.remove(removed.id)
+            com.nexo.browser.shield.MalwareScan.forget(removed.id)
+            removed.session?.let { session ->
+                runCatching { ExtensionManager.setTabActive(session, false) }
+                closeSession(session)
+            }
+            removed.session = null
+            BrowserMediaController.removeTab(removed.id)
+            tabs.remove(removed)
+            if (removed.burnerId != null) closedBurners.add(removed.burnerId)
+            else if (removed.isPrivate) {
+                closedStandardPrivate = true
+                if (privateScopeToClear == null) privateScopeToClear = SitePermissionStore.scope(removed)
+            } else {
+                TabPreviewStore.remove(ctx, removed.id)
+            }
+        }
+
+        for (bId in closedBurners) {
+            if (tabs.none { it.burnerId == bId }) {
+                SitePermissionStore.clear(bId)
+                PrivateDownloadsPrompt.offer(ctx, DownloadStore.closePrivateScope(bId))
+                Engines.current.clearContextData(ctx, bId)
+                BurnerMailbox.close(bId)
+            }
+        }
+        if (closedStandardPrivate && tabs.none { it.isPrivate && it.burnerId == null }) {
+            privateScopeToClear?.let {
+                SitePermissionStore.clear(it)
+                PrivateDownloadsPrompt.offer(ctx, DownloadStore.closePrivateScope(it))
+            }
+            Engines.current.onPrivateSessionEnded(ctx)
+        }
+
+        if (tabs.isEmpty()) {
+            createTab(BrowserPrefs.homePage(ctx), false, true)
+            return
+        }
+        if (wasActive) {
+            val previous = activationHistory.lastOrNull { id -> tabs.any { it.id == id } }
+            val next = previous?.let { id -> tabs.firstOrNull { it.id == id } }
+                ?: tabs[firstRemovedIndex.coerceAtMost(tabs.lastIndex)]
+            activationHistory.remove(next.id)
+            switchTo(next.id, rememberPrevious = false)
+        } else {
+            listener?.onTabCountChanged(tabs.size)
+            persist()
+        }
     }
 
     fun closeTab(id: String) {
@@ -1140,7 +1210,7 @@ object TabManager {
         override fun onPageStart(session: EngineSession, url: String) {
             if (tab.session !== session) return
             if (TabRouting.preparing(session)) return
-            PerfLog.onPageStart(session)
+            if (!tab.isPrivate) PerfLog.onPageStart(session)
             windowPrompt?.dismiss()
             // Una página nueva no hereda los subtítulos (ni su consumo de Deepgram).
             if (LiveCaptions.isActive(session)) LiveCaptions.stop(session)
@@ -1173,7 +1243,7 @@ object TabManager {
         override fun onPageStop(session: EngineSession, success: Boolean) {
             if (tab.session !== session) return
             if(TabRouting.preparing(session)) return
-            PerfLog.onPageStop(requireContext(), session, success)
+            if (!tab.isPrivate) PerfLog.onPageStop(requireContext(), session, success)
             tab.isLoading = false
             tab.loadProgress = 100
             val recovery = tab.recoverScroll
@@ -1349,17 +1419,29 @@ object TabManager {
 
     private fun trimSessions() {
         val maxLive = BrowserPrefs.maxLiveTabs(requireContext())
-        // Las privadas y Burner no guardan estado: descartarlas las "reiniciaría"
-        // y cerraría sus sesiones iniciadas. Solo se descartan si son muchas.
-        val background = tabs
+        val normalBg = tabs
             .filter {
-                it.id != activeId && it.session != null &&
-                    !BrowserMediaController.isPlaying(it.id) && !downloading(it) &&
-                    (!it.isPrivate || tabs.count { other -> other.isPrivate && other.session != null } > PRIVATE_LIVE_LIMIT)
+                !it.isPrivate && it.id != activeId && it.session != null &&
+                    !BrowserMediaController.isPlaying(it.id) && !downloading(it)
             }
             .sortedByDescending { it.lastUsed }
+        val normalKeep = (maxLive - (if (activeTab()?.isPrivate == false) 1 else 0)).coerceAtLeast(0)
+        var discarded = normalBg.drop(normalKeep).count(::discardSession)
 
-        val discarded = background.drop((maxLive - 1).coerceAtLeast(0)).count(::discardSession)
+        // Las privadas y Burner se recortan por separado para no cerrar nunca la última sesión
+        // incógnito mientras existan pestañas privadas abiertas (evita borrar su perfil en memoria).
+        val livePrivateCount = tabs.count { it.isPrivate && it.session != null }
+        if (livePrivateCount > PRIVATE_LIVE_LIMIT) {
+            val privateBg = tabs
+                .filter {
+                    it.isPrivate && it.id != activeId && it.session != null &&
+                        !BrowserMediaController.isPlaying(it.id) && !downloading(it)
+                }
+                .sortedByDescending { it.lastUsed }
+            val activeIsPrivate = activeTab()?.isPrivate == true
+            val privateKeep = (PRIVATE_LIVE_LIMIT - if (activeIsPrivate) 1 else 0).coerceAtLeast(1)
+            discarded += privateBg.drop(privateKeep).count(::discardSession)
+        }
         if (discarded > 0) persist()
     }
 
@@ -1522,11 +1604,20 @@ object TabManager {
             recentlyClosed.forEach { it.preview = null }
         }
         val critical = level == 15 /* RUNNING_CRITICAL */ || level >= 80 /* COMPLETE */
-        if (!critical) return
+        val realBackgroundPressure = !critical && level >= 40 /* TRIM_MEMORY_BACKGROUND */ && run {
+            val am = appContext?.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
+            if (am == null) false else {
+                val mi = android.app.ActivityManager.MemoryInfo()
+                am.getMemoryInfo(mi)
+                mi.lowMemory || (mi.threshold > 0L && mi.availMem < mi.threshold * 3L / 2L)
+            }
+        }
+        if (!critical && !realBackgroundPressure) return
+        val keepBg = if (critical) 0 else 2
         val discarded = tabs.filter {
             it.id != activeId && it.session != null && !it.isPrivate &&
                 !BrowserMediaController.isPlaying(it.id) && !downloading(it)
-        }.sortedByDescending { it.lastUsed }.drop(2).count(::discardSession)
+        }.sortedByDescending { it.lastUsed }.drop(keepBg).count(::discardSession)
         if (discarded > 0) persist()
     }
 
