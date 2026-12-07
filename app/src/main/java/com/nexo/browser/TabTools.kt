@@ -84,111 +84,92 @@ object TabTools {
             topMargin = NexoUi.dp(activity, 6f)
         })
 
-        // --- Ruta de red ---------------------------------------------------
-        body.addView(NexoUi.section(activity, if (tab.burnerId != null) "Ruta de red de la identidad" else "Ruta de red"))
-        var route = when {
-            current.type == "socks" && current.host == "127.0.0.1" && current.port == 9050 -> "tor"
-            current.type == "socks" -> "socks"
-            current.type == "http" -> "http"
-            else -> "direct"
-        }
-        val routeHolder = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
-        val serverCard = NexoUi.card(activity)
-        val (hostView, hostField) = NexoUi.field(activity, "Servidor", "proxy.ejemplo.com", current.host)
-        val (portView, portField) = NexoUi.field(activity, "Puerto", "1080", if (current.port > 0) current.port.toString() else "", numeric = true)
-        serverCard.addView(NexoUi.pair(activity, hostView, 2f, portView, 1f))
-        val routeHint = NexoUi.note(activity, "")
-        serverCard.addView(routeHint)
-        fun renderRoutes() {
-            routeHolder.removeAllViews()
-            routeHolder.addView(NexoUi.chipRow(activity, ROUTES.map { (value, label) ->
-                NexoUi.chip(activity, label, route == value) {
-                    route = value
-                    if (value == "tor") { hostField.setText("127.0.0.1"); portField.setText("9050") }
-                    renderRoutes()
-                }
-            }))
-            serverCard.visibility = if (route == "direct") View.GONE else View.VISIBLE
-            hostField.isEnabled = route != "tor"
-            portField.isEnabled = route != "tor"
-            routeHint.text = when (route) {
-                "tor" -> "Orbot debe estar iniciado con su puerto SOCKS en 9050. El DNS se resuelve en Tor."
-                "socks" -> "SOCKS5 con DNS remoto: el servidor resuelve los nombres."
-                "http" -> "Proxy HTTP para el tráfico web de la identidad Burner."
-                else -> ""
-            }
-        }
-        renderRoutes()
-        body.addView(routeHolder)
-        body.addView(serverCard, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-            topMargin = NexoUi.dp(activity, 10f)
-        })
-
-        // --- Pruebas -------------------------------------------------------
-        body.addView(NexoUi.section(activity, "Simulación para pruebas"))
-        val testCard = NexoUi.card(activity)
-        var latency = current.latency.coerceIn(0, 2000)
-        val latencyLabel = TextView(activity).apply { textSize = 14.5f; setTextColor(p.text) }
-        fun renderLatency() { latencyLabel.text = if (latency == 0) "Retardo añadido: ninguno" else "Retardo añadido: $latency ms" }
-        renderLatency()
-        testCard.addView(latencyLabel)
-        testCard.addView(SeekBar(activity).apply {
-            max = 40 // pasos de 50 ms
-            progress = latency / 50
-            progressTintList = android.content.res.ColorStateList.valueOf(p.accent)
-            thumbTintList = android.content.res.ColorStateList.valueOf(p.accent)
-            contentDescription = "Retardo añadido a cada solicitud"
-            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(seekBar: SeekBar?, value: Int, fromUser: Boolean) { latency = value * 50; renderLatency() }
-                override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
-                override fun onStopTrackingTouch(seekBar: SeekBar?) = Unit
-            })
-        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, NexoUi.dp(activity, 40f)))
-        var simulate = current.latitude != null
-        val (latView, latField) = NexoUi.field(activity, "Latitud", "4.7110", current.latitude?.toString().orEmpty(), numeric = true)
-        val (lonView, lonField) = NexoUi.field(activity, "Longitud", "-74.0721", current.longitude?.toString().orEmpty(), numeric = true)
-        val coordinates = NexoUi.pair(activity, latView, 1f, lonView, 1f).apply { visibility = if (simulate) View.VISIBLE else View.GONE }
-        testCard.addView(NexoUi.switchRow(activity, "Simular ubicación", "La página recibe estas coordenadas; tu IP no cambia.", simulate) {
-            simulate = it; coordinates.visibility = if (it) View.VISIBLE else View.GONE
-        })
-        testCard.addView(coordinates)
-        body.addView(testCard)
-
-        // --- Aplicar -------------------------------------------------------
-        val error = TextView(activity).apply {
-            textSize = 12.5f; setTextColor(p.danger); visibility = View.GONE
-            setPadding(NexoUi.dp(activity, 4f), NexoUi.dp(activity, 8f), 0, 0)
-        }
-        body.addView(error)
-        body.addView(NexoUi.button(activity, "Aplicar y recargar", primary = true) {
-            if (TabManager.activeTab()?.id != tab.id) { sheet.dismiss(); return@button }
-            try {
-                val type = when (route) { "socks", "tor" -> "socks"; "http" -> "http"; else -> "direct" }
-                val profile = TabNetworkProfile(
-                    type,
-                    if (type == "direct") "" else hostField.text.toString().trim(),
-                    if (type == "direct") 0 else portField.text.toString().trim().toInt(),
-                    latency,
-                    if (simulate) latField.text.toString().trim().toDouble() else null,
-                    if (simulate) lonField.text.toString().trim().toDouble() else null
-                ).validated()
-                val empty = profile.type == "direct" && profile.latency == 0 && profile.latitude == null
-                TabManager.applyNetwork(tab.id, if (empty) null else profile)
+        // --- Ruta de red (solo identidades Burner) -------------------------
+        val isBurner = tab.burnerId != null
+        body.addView(NexoUi.section(activity, if (isBurner) "Ruta de red de la identidad" else "Ruta de red"))
+        if (!isBurner) {
+            val infoCard = NexoUi.card(activity)
+            infoCard.addView(NexoUi.note(
+                activity,
+                "El proxy HTTP, SOCKS5 o Tor por pestaña requiere una identidad Burner aislada para no mezclar sesiones ni DNS con tus pestañas normales."
+            ))
+            infoCard.addView(NexoUi.button(activity, "Abrir identidad Burner", primary = true) {
                 sheet.dismiss()
-            } catch (_: Exception) {
-                error.text = when {
-                    route != "direct" && hostField.text.isBlank() -> "Escribe el servidor del proxy."
-                    route != "direct" && portField.text.toString().toIntOrNull() !in 1..65535 -> "El puerto debe estar entre 1 y 65535."
-                    simulate -> "Revisa las coordenadas: latitud −90 a 90 y longitud −180 a 180."
-                    else -> "Revisa los datos de la ruta."
-                }
-                error.visibility = View.VISIBLE
+                BurnerMailbox.open(activity)
+            }, NexoUi.buttonParams(activity, 10f))
+            body.addView(infoCard)
+        } else {
+            var route = when {
+                current.type == "socks" && current.host == "127.0.0.1" && current.port == 9050 -> "tor"
+                current.type == "socks" -> "socks"
+                current.type == "http" -> "http"
+                else -> "direct"
             }
-        }, NexoUi.buttonParams(activity, 14f))
-        if (tab.networkProfile != null) {
-            body.addView(NexoUi.button(activity, "Quitar ajustes de red") {
-                TabManager.applyNetwork(tab.id, null); sheet.dismiss()
-            }, NexoUi.buttonParams(activity, 8f))
+            val routeHolder = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+            val serverCard = NexoUi.card(activity)
+            val (hostView, hostField) = NexoUi.field(activity, "Servidor", "proxy.ejemplo.com", current.host)
+            val (portView, portField) = NexoUi.field(activity, "Puerto", "1080", if (current.port > 0) current.port.toString() else "", numeric = true)
+            serverCard.addView(NexoUi.pair(activity, hostView, 2f, portView, 1f))
+            val routeHint = NexoUi.note(activity, "")
+            serverCard.addView(routeHint)
+            fun renderRoutes() {
+                routeHolder.removeAllViews()
+                routeHolder.addView(NexoUi.chipRow(activity, ROUTES.map { (value, label) ->
+                    NexoUi.chip(activity, label, route == value) {
+                        route = value
+                        if (value == "tor") { hostField.setText("127.0.0.1"); portField.setText("9050") }
+                        renderRoutes()
+                    }
+                }))
+                serverCard.visibility = if (route == "direct") View.GONE else View.VISIBLE
+                hostField.isEnabled = route != "tor"
+                portField.isEnabled = route != "tor"
+                routeHint.text = when (route) {
+                    "tor" -> "Orbot debe estar iniciado con su puerto SOCKS en 9050. El DNS se resuelve en Tor."
+                    "socks" -> "SOCKS5 con DNS remoto: el servidor resuelve los nombres."
+                    "http" -> "Proxy HTTP para el tráfico web de la identidad Burner."
+                    else -> ""
+                }
+            }
+            renderRoutes()
+            body.addView(routeHolder)
+            body.addView(serverCard, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = NexoUi.dp(activity, 10f)
+            })
+
+            val error = TextView(activity).apply {
+                textSize = 12.5f; setTextColor(p.danger); visibility = View.GONE
+                setPadding(NexoUi.dp(activity, 4f), NexoUi.dp(activity, 8f), 0, 0)
+            }
+            body.addView(error)
+            body.addView(NexoUi.button(activity, "Aplicar y recargar", primary = true) {
+                if (TabManager.activeTab()?.id != tab.id) { sheet.dismiss(); return@button }
+                try {
+                    val type = when (route) { "socks", "tor" -> "socks"; "http" -> "http"; else -> "direct" }
+                    val profile = TabNetworkProfile(
+                        type,
+                        if (type == "direct") "" else hostField.text.toString().trim(),
+                        if (type == "direct") 0 else portField.text.toString().trim().toInt(),
+                        0,
+                        null,
+                        null
+                    ).validated()
+                    TabManager.applyNetwork(tab.id, if (profile.type == "direct") null else profile)
+                    sheet.dismiss()
+                } catch (_: Exception) {
+                    error.text = when {
+                        route != "direct" && hostField.text.isBlank() -> "Escribe el servidor del proxy."
+                        route != "direct" && portField.text.toString().toIntOrNull() !in 1..65535 -> "El puerto debe estar entre 1 y 65535."
+                        else -> "Revisa los datos de la ruta."
+                    }
+                    error.visibility = View.VISIBLE
+                }
+            }, NexoUi.buttonParams(activity, 14f))
+            if (tab.networkProfile != null) {
+                body.addView(NexoUi.button(activity, "Quitar ajustes de red") {
+                    TabManager.applyNetwork(tab.id, null); sheet.dismiss()
+                }, NexoUi.buttonParams(activity, 8f))
+            }
         }
 
         // --- Más -----------------------------------------------------------

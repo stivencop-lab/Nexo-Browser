@@ -12,7 +12,7 @@ data class BrowserTab(
     var pinned: Boolean = false,
     var groupName: String? = null,
     val burnerId: String? = null,
-    val burnerSeed: Int = java.security.SecureRandom().nextInt(),
+    val burnerSeed: Int = if (burnerId != null) sharedRandom.nextInt() else 0,
     var networkProfile: TabNetworkProfile? = null,
     var networkState: String = "Sistema",
     var canGoBack: Boolean = false,
@@ -31,4 +31,8 @@ data class BrowserTab(
     internal var recoverScroll: Pair<String, Int>? = null
 
     init { require(burnerId == null || (isPrivate && burnerId.isNotBlank())) { "Burner requiere navegación privada." } }
+
+    companion object {
+        private val sharedRandom by lazy { java.security.SecureRandom() }
+    }
 }

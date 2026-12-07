@@ -551,9 +551,12 @@ object TabSwitcher {
                 .apply { if (keepNote != null) setMessage(keepNote) }
                 .setNegativeButton("Cancelar", null)
                 .setPositiveButton("Cerrar") { _, _ ->
-                    ids.forEach { TabManager.closeTab(it) }
+                    TabManager.closeTabs(ids)
                     if (targets.size == adapter.items.size) dialog.dismiss() else refresh()
-                }.show()
+                }.create().also { d ->
+                    WindowPrivacy.protect(d.window, showPrivate)
+                    d.show()
+                }
         }
         normalSeg.setOnClickListener { if (showPrivate) { showPrivate = false; selectedGroup = null; onlyDuplicates = false; refresh() } }
         privateSeg.setOnClickListener { if (!showPrivate) { showPrivate = true; selectedGroup = null; onlyDuplicates = false; refresh() } }
@@ -648,10 +651,13 @@ object TabSwitcher {
                 android.app.AlertDialog.Builder(activity).setTitle("¿Cerrar el grupo «$name»?")
                     .setMessage("Se cerrarán $count pestañas.")
                     .setNegativeButton("Cancelar", null).setPositiveButton("Cerrar") { _, _ ->
-                        TabManager.allTabs().filter { it.isPrivate == privateMode && it.groupName == name }.map { it.id }
-                            .forEach { TabManager.closeTab(it) }
+                        val ids = TabManager.allTabs().filter { it.isPrivate == privateMode && it.groupName == name }.map { it.id }
+                        TabManager.closeTabs(ids)
                         done(null)
-                    }.show()
+                    }.create().also { d ->
+                        WindowPrivacy.protect(d.window, privateMode)
+                        d.show()
+                    }
             }
         )
         lateinit var sheet: Dialog
@@ -941,6 +947,8 @@ private class TabCardAdapter(
         holder.cancelIcon = null
         holder.boundId = null
         holder.boundOrigin = null
+        holder.shownPreview = null
+        holder.image.setImageDrawable(null)
         super.onViewRecycled(holder)
     }
 

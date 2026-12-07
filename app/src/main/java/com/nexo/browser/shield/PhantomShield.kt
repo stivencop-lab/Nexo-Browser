@@ -147,6 +147,8 @@ object PhantomShield {
         private val logRing = ArrayDeque<BlockedEvent>(MAX_TAB_LOG)
         /** Marcos de la pestaña: consultas, ajustes y órdenes de Nexo. */
         val channel = PageChannel()
+        @Volatile internal var zapperActive = false
+        internal val privateZaps = ConcurrentHashMap<String, MutableList<String>>()
         internal var lastPopupReport = 0L
         /** Presupuesto de llamadas IA por carga de página (evita abuso por scripts de la web). */
         internal val aiPageCalls = AtomicInteger(0)
@@ -213,6 +215,7 @@ object PhantomShield {
         internal fun onMainFrame(url: String) {
             topUrl = url
             topHost = UrlParts.host(url)
+            zapperActive = false
             resetCounters()
             answers.clear()
             newPage()
@@ -253,7 +256,7 @@ object PhantomShield {
         fun onLocation(url: String) {
             if (url.startsWith("http://") || url.startsWith("https://")) {
                 val host = UrlParts.host(url)
-                if (host != topHost) { resetCounters(); newPage() }
+                if (host != topHost) { zapperActive = false; resetCounters(); newPage() }
                 topUrl = url
                 topHost = host
             }
@@ -402,7 +405,12 @@ object PhantomShield {
     }
 
     private fun updateIfDue() {
-        if (System.currentTimeMillis() - store.long("phantom_last_update") >= UPDATE_INTERVAL_MS) runCatching { updateAllLists() }
+        if (!enabled || !settings.adblockEnabled) return
+        val now = System.currentTimeMillis()
+        if (now - store.long("phantom_last_update") < UPDATE_INTERVAL_MS) return
+        // Backoff de 6 h tras un intento fallido para no redescargar 15-20 MB cada hora si cae un espejo.
+        if (now - store.long("phantom_last_update_attempt") < 6L * 60L * 60L * 1000L) return
+        runCatching { updateAllLists() }
     }
 
     /** Descarga las listas (con espejos), guarda el resultado como la extensión y recarga las reglas. */
@@ -523,7 +531,7 @@ object PhantomShield {
         counterIo.schedule({
             persistScheduled.set(false)
             store.set(JSONObject().put("blockedCount", blockedTotal.get()))
-        }, 2, TimeUnit.SECONDS)
+        }, 30, TimeUnit.SECONDS)
     }
 
     // --- Red ---
@@ -1127,6 +1135,7 @@ object PhantomShield {
         val sel = selector.trim()
         if (clean.isEmpty() || !isSafeUserSelector(sel)) return false
         val raw = store.get("user_cosmetic_rules").optJSONObject("user_cosmetic_rules")?.let { JSONObject(it.toString()) } ?: JSONObject()
+        if (!raw.has(clean) && raw.length() >= MAX_USER_ZAP_SITES) return false
         val arr = raw.optJSONArray(clean) ?: JSONArray()
         for (i in 0 until arr.length()) if (arr.optString(i) == sel) return true
         if (arr.length() >= MAX_USER_ZAPS_PER_SITE) return false
@@ -1157,7 +1166,8 @@ object PhantomShield {
                     .put("antiBlockEnabled", settings.antiBlockEnabled)
                     .put("annoyancesEnabled", settings.annoyancesEnabled)
                     .put("aiEnabled", aiAllowed(tab, topHost.takeIf { it.isNotEmpty() }))
-                    .put("aiDetail", config.detail).put("aiSensitivity", config.sensitivity).put("host", topHost)
+                    .put("aiDetail", config.detail).put("aiSensitivity", config.sensitivity)
+                    .put("host", if (isMainFrame) topHost else "")
             }
             "GET_COSMETIC" -> {
                 if (!effectiveEnabled(topHost)) return disabledCosmetic()
@@ -1169,7 +1179,12 @@ object PhantomShield {
                     combined.addAll(ShieldPolicy.ANNOYANCE_COSMETIC_SELECTORS)
                 }
                 if (isMainFrame) {
-                    combined.addAll(userZapsFor(topHost))
+                    if (tab.isPrivate) {
+                        val clean = topHost.trim().lowercase().removePrefix("www.").trimEnd('.')
+                        tab.privateZaps[clean]?.let { combined.addAll(it) }
+                    } else {
+                        combined.addAll(userZapsFor(topHost))
+                    }
                 }
                 JSONObject().put("ok", true).put("enabled", true).put("generic", result.generic).put("injected", false)
                     .put("selectors", JSONArray(combined))
@@ -1190,11 +1205,21 @@ object PhantomShield {
                 JSONObject().put("ok", true)
             }
             "ZAP_ELEMENT" -> {
-                if (!isMainFrame || topHost.isEmpty() || UrlParts.host(origin) != tab.topHost) {
+                if (!tab.zapperActive || !isMainFrame || topHost.isEmpty() || UrlParts.host(origin) != tab.topHost) {
                     return JSONObject().put("ok", false)
                 }
+                tab.zapperActive = false
                 val selector = message.optString("selector").trim()
-                val saved = saveUserZap(topHost, selector)
+                val saved = if (tab.isPrivate) {
+                    val clean = topHost.trim().lowercase().removePrefix("www.").trimEnd('.')
+                    if (clean.isNotEmpty() && isSafeUserSelector(selector)) {
+                        val list = tab.privateZaps.computeIfAbsent(clean) { java.util.Collections.synchronizedList(ArrayList()) }
+                        if (selector in list) true
+                        else if (list.size < MAX_USER_ZAPS_PER_SITE) { list.add(selector); true } else false
+                    } else false
+                } else {
+                    saveUserZap(topHost, selector)
+                }
                 if (saved) recordBlocked(tab, BlockCategory.AD, topHost, "cosmetic")
                 JSONObject().put("ok", saved)
             }
@@ -1242,6 +1267,21 @@ object PhantomShield {
                 val values = call.payload as? JSONObject ?: return done(answer(call.id, null, "Valores no válidos"))
                 val allowed = JSONObject()
                 values.keys().forEach { key -> if (key in PANEL_WRITABLE) allowed.put(key, values.get(key)) }
+                if (allowed.has("privacyEnabled")) {
+                    val priv = allowed.optBoolean("privacyEnabled", true)
+                    prefFingerprinting = priv
+                    BrowserPrefs.setFingerprinting(appContext, priv)
+                    if (!allowed.has("gpcEnabled")) {
+                        allowed.put("gpcEnabled", priv)
+                        prefGpc = priv
+                        BrowserPrefs.setGlobalPrivacyControl(appContext, priv)
+                    }
+                }
+                if (allowed.has("gpcEnabled")) {
+                    val gpc = allowed.optBoolean("gpcEnabled", true)
+                    prefGpc = gpc
+                    BrowserPrefs.setGlobalPrivacyControl(appContext, gpc)
+                }
                 store.set(com.nexo.browser.ai.AiHub.stripShieldWrite(com.nexo.browser.AppContext.getOrNull(), allowed))
                 done(answer(call.id, null))
             }
@@ -1268,6 +1308,7 @@ object PhantomShield {
                 val type = msg?.optString("type")
                 if (tab == null || (type != "AI_SCAN" && type != "START_ZAPPER")) return done(answer(call.id, null, "No disponible"))
                 if (type == "START_ZAPPER") {
+                    tab.zapperActive = true
                     tab.channel.push(JSONObject().put("event", "message").put("message", JSONObject().put("type", "START_ZAPPER")).toString())
                     main.post(onClose)
                     return done(answer(call.id, JSONObject().put("ok", true)))
@@ -1329,9 +1370,17 @@ object PhantomShield {
                 when (level) {
                     ShieldSettings.LEVEL_BALANCED -> {
                         patch.put("privacyEnabled", false).put("antiBlockEnabled", false)
+                        prefFingerprinting = false
+                        prefStrictTracking = false
+                        BrowserPrefs.setFingerprinting(appContext, false)
+                        BrowserPrefs.setStrictTracking(appContext, false)
                     }
                     ShieldSettings.LEVEL_STRICT, ShieldSettings.LEVEL_AGGRESSIVE -> {
                         patch.put("privacyEnabled", true).put("antiBlockEnabled", true)
+                        prefFingerprinting = true
+                        prefStrictTracking = true
+                        BrowserPrefs.setFingerprinting(appContext, true)
+                        BrowserPrefs.setStrictTracking(appContext, true)
                     }
                 }
                 store.set(patch)
@@ -1344,6 +1393,7 @@ object PhantomShield {
                     done(JSONObject().put("ok", false).put("error", "No hay una página web activa."))
                     return
                 }
+                tab.zapperActive = true
                 tab.channel.push(JSONObject().put("event", "message").put("message", JSONObject().put("type", "START_ZAPPER")).toString())
                 main.post(onClose)
                 done(JSONObject().put("ok", true))

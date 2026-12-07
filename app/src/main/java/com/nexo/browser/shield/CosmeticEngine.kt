@@ -8,6 +8,8 @@ internal class CosmeticEngine {
     data class HostSelectors(val selectors: List<String>, val generic: Boolean)
 
     private val specific = HashMap<String, MutableList<String>>()
+    private val negatedSpecific = HashMap<String, MutableSet<String>>()
+    private val negatedGlobal = ArrayList<Pair<String, Set<String>>>()
     private val exceptions = HashMap<String, MutableSet<String>>()
     private val genericExceptions = HashSet<String>()
     private val genericClass = HashSet<String>()
@@ -18,7 +20,7 @@ internal class CosmeticEngine {
     private val noCosmetic = HashSet<String>()
     private var specificEntries = 0
 
-    fun count(): Int = specificEntries + genericClass.size + genericId.size + genericComplex.size
+    fun count(): Int = specificEntries + negatedGlobal.size + genericClass.size + genericId.size + genericComplex.size
 
     fun addHideException(line: String): Boolean {
         val match = HIDE_EXCEPTION.matchEntire(line) ?: return false
@@ -41,24 +43,33 @@ internal class CosmeticEngine {
         val isException = match.groupValues[2] == "@"
 
         val included = ArrayList<String>()
-        var negated = false
+        val excludedDomains = HashSet<String>()
         for (part in match.groupValues[1].split(',')) {
             val domain = part.trim().lowercase()
             if (domain.isEmpty()) continue
-            if (domain[0] == '~') { negated = true; continue }
+            if (domain[0] == '~') {
+                val cleanNeg = domain.substring(1)
+                if (!DOMAIN.matches(cleanNeg)) return false
+                excludedDomains.add(cleanNeg)
+                continue
+            }
             if (!DOMAIN.matches(domain)) return false
             included.add(domain)
         }
-        if (negated && included.isEmpty()) return false
 
         if (isException) {
-            if (included.isEmpty()) { genericExceptions.add(selector); return true }
+            if (included.isEmpty()) {
+                if (excludedDomains.isEmpty()) { genericExceptions.add(selector); return true }
+                return false
+            }
             for (domain in included) exceptions.getOrPut(domain) { HashSet() }.add(selector)
             return true
         }
+        if (excludedDomains.isNotEmpty() && included.isEmpty()) return false
         if (included.isNotEmpty()) {
             if (specificEntries + included.size > MAX_SPECIFIC_ENTRIES) return false
             for (domain in included) specific.getOrPut(domain) { ArrayList(2) }.add(selector)
+            for (neg in excludedDomains) negatedSpecific.getOrPut(neg) { HashSet() }.add(selector)
             specificEntries += included.size
             return true
         }
@@ -94,7 +105,8 @@ internal class CosmeticEngine {
         val chain = chain(host)
         if (chain.any { it in noCosmetic }) return HostSelectors(emptyList(), false)
         val generic = chain.none { it in noGeneric }
-        val excluded = exceptionsFor(chain)
+        val excluded = HashSet(exceptionsFor(chain))
+        for (domain in chain) negatedSpecific[domain]?.let { excluded.addAll(it) }
         val seen = HashSet<String>()
         val selectors = ArrayList<String>()
         fun push(selector: String) {
@@ -102,7 +114,12 @@ internal class CosmeticEngine {
             selectors.add(selector)
         }
         for (domain in chain) specific[domain]?.forEach(::push)
-        if (generic) genericComplex.forEach(::push)
+        if (generic) {
+            for ((sel, negs) in negatedGlobal) {
+                if (chain.none { it in negs }) push(sel)
+            }
+            genericComplex.forEach(::push)
+        }
         return HostSelectors(selectors, generic)
     }
 

@@ -55,7 +55,7 @@ object TabPreviewStore {
     private var generation = 0L
 
     private val memoryBytes: Int =
-        (Runtime.getRuntime().maxMemory() / 10L).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+        minOf(Runtime.getRuntime().maxMemory() / 16L, 16L * 1024L * 1024L).toInt()
 
     private val memory = object : LruCache<String, Bitmap>(memoryBytes) {
         override fun sizeOf(key: String, value: Bitmap): Int = value.allocationByteCount

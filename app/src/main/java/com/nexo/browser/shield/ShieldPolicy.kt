@@ -327,8 +327,8 @@ internal object ShieldPolicy {
         if (settings.isRequestHostAllowed(host)) return ShieldDecision.Allow
         if (tracking && type == "script") surrogateFor(url)?.let { return ShieldDecision.Surrogate(it) }
         if (type == "main_frame") {
-            // Una página que el usuario abre no se cancela; solo las redes de ventanas emergentes.
-            return if (popupHosts.any { hostnameMatches(host, it) }) ShieldDecision.BlockPage else ShieldDecision.Allow
+            // Una página que el usuario abre no se cancela; solo las redes de ventanas emergentes si están activas.
+            return if (settings.popupBlockEnabled && popupHosts.any { hostnameMatches(host, it) }) ShieldDecision.BlockPage else ShieldDecision.Allow
         }
         if (settings.cryptominerEnabled && isCryptominerHost(host)) return ShieldDecision.Block
         if (isYouTubeAdRequest(url)) return ShieldDecision.Block

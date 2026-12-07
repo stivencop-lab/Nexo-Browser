@@ -230,6 +230,10 @@ object TranslatorManager {
         listener = value
     }
 
+    fun detach(target: Listener) {
+        if (listener === target) listener = null
+    }
+
     fun initialize(context: Context) {
         if (scriptSource == null) {
             scriptSource = runCatching {

@@ -560,8 +560,15 @@ object NexoAiPageAgent {
                     } else {
                         val latch = CountDownLatch(1)
                         main.post {
-                            val isPriv = TabManager.activeTab()?.isPrivate == true
-                            TabManager.createTab(url, isPrivate = isPriv, activate = true)
+                            val active = TabManager.activeTab()
+                            TabManager.createTab(
+                                url = url,
+                                isPrivate = active?.isPrivate == true,
+                                activate = true,
+                                groupName = active?.groupName,
+                                burnerId = active?.burnerId,
+                                networkProfile = active?.networkProfile
+                            )
                             latch.countDown()
                         }
                         latch.await(1000L, TimeUnit.MILLISECONDS)
@@ -879,6 +886,8 @@ object NexoAiPageAgent {
                     val tab = TabManager.activeTab()
                     if (tab == null || BrowserPrefs.isNexoHome(tab.url) || !UrlSafety.isWebUrl(tab.url)) {
                         NexoAiAgent.ToolOutcome(false, "Sin página web para guardar", "Abre una página web antes de guardarla en marcadores.")
+                    } else if (tab.isPrivate) {
+                        NexoAiAgent.ToolOutcome(false, "Bloqueado en modo privado", "No se guardan marcadores automáticamente desde pestañas privadas o Burner.")
                     } else {
                         val saved = runCatching {
                             BookmarkStore.add(app, tab.title.ifBlank { tab.url }, tab.url)
@@ -893,25 +902,33 @@ object NexoAiPageAgent {
                 }
 
                 "search_bookmarks" -> {
-                    val query = call.args["query"].orEmpty()
-                    val matches = BookmarkStore.search(BookmarkStore.file(app), query).take(10)
-                    val obs = if (matches.isEmpty()) "No hay marcadores que coincidan con «$query»." else buildString {
-                        appendLine("Marcadores encontrados (${matches.size}):")
-                        matches.forEachIndexed { i, bm -> appendLine("${i + 1}. ${bm.title} (${bm.folder}) -> ${bm.url}") }
+                    if (TabManager.activeTab()?.isPrivate == true) {
+                        NexoAiAgent.ToolOutcome(false, "Bloqueado en modo privado", "La búsqueda en marcadores personales no está disponible desde pestañas privadas o Burner.")
+                    } else {
+                        val query = call.args["query"].orEmpty()
+                        val matches = BookmarkStore.search(BookmarkStore.file(app), query).take(10)
+                        val obs = if (matches.isEmpty()) "No hay marcadores que coincidan con «$query»." else buildString {
+                            appendLine("Marcadores encontrados (${matches.size}):")
+                            matches.forEachIndexed { i, bm -> appendLine("${i + 1}. ${bm.title} (${bm.folder}) -> ${bm.url}") }
+                        }
+                        NexoAiAgent.ToolOutcome(true, "${matches.size} marcadores para «${query.take(24)}»", obs)
                     }
-                    NexoAiAgent.ToolOutcome(true, "${matches.size} marcadores para «${query.take(24)}»", obs)
                 }
 
                 "search_history" -> {
-                    val query = call.args["query"].orEmpty().lowercase(Locale.ROOT)
-                    val entries = HistoryStore.list(app)
-                        .filter { query.isBlank() || it.title.lowercase(Locale.ROOT).contains(query) || it.url.lowercase(Locale.ROOT).contains(query) }
-                        .take(10)
-                    val obs = if (entries.isEmpty()) "No hay entradas del historial que coincidan con «$query»." else buildString {
-                        appendLine("Historial encontrado (${entries.size}):")
-                        entries.forEachIndexed { i, h -> appendLine("${i + 1}. ${h.title} -> ${h.url}") }
+                    if (TabManager.activeTab()?.isPrivate == true) {
+                        NexoAiAgent.ToolOutcome(false, "Bloqueado en modo privado", "La búsqueda en el historial personal no está disponible desde pestañas privadas o Burner.")
+                    } else {
+                        val query = call.args["query"].orEmpty().lowercase(Locale.ROOT)
+                        val entries = HistoryStore.list(app)
+                            .filter { query.isBlank() || it.title.lowercase(Locale.ROOT).contains(query) || it.url.lowercase(Locale.ROOT).contains(query) }
+                            .take(10)
+                        val obs = if (entries.isEmpty()) "No hay entradas del historial que coincidan con «$query»." else buildString {
+                            appendLine("Historial encontrado (${entries.size}):")
+                            entries.forEachIndexed { i, h -> appendLine("${i + 1}. ${h.title} -> ${h.url}") }
+                        }
+                        NexoAiAgent.ToolOutcome(true, "${entries.size} visitas en historial", obs)
                     }
-                    NexoAiAgent.ToolOutcome(true, "${entries.size} visitas en historial", obs)
                 }
 
                 "open_reader" -> {
@@ -958,7 +975,8 @@ object NexoAiPageAgent {
         expectedBinding: NexoAiModels.PageBinding? = null
     ) {
         val currentBinding = currentActiveBinding()
-        val host = currentBinding?.host.orEmpty()
+        val isPrivateActive = TabManager.activeTab()?.isPrivate == true
+        val host = if (isPrivateActive) "" else currentBinding?.host.orEmpty()
 
         val requiresSamePage = action.type == "highlight" || action.type == "fill_draft" || action.type == "select_option"
         if (requiresSamePage && expectedBinding != null && !isBindingMatchingCurrent(expectedBinding, currentBinding)) {
@@ -997,7 +1015,14 @@ object NexoAiPageAgent {
             when (action.type) {
                 "open_link" -> {
                     if (UrlSafety.isWebUrl(action.target)) {
-                        TabManager.createTab(action.target, isPrivate = activeTab?.isPrivate == true, activate = true)
+                        TabManager.createTab(
+                            url = action.target,
+                            isPrivate = activeTab?.isPrivate == true,
+                            activate = true,
+                            groupName = activeTab?.groupName,
+                            burnerId = activeTab?.burnerId,
+                            networkProfile = activeTab?.networkProfile
+                        )
                         NexoAiConfig.appendLog(activity, "open_link", host, "ejecutado")
                     } else {
                         Toastish.show(activity, "Enlace bloqueado por seguridad.")

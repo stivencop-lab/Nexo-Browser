@@ -20,12 +20,31 @@ function nexoCefriumPort(isTop, _options) {
   const jsonParse = JSON.parse;
   const jsonStringify = JSON.stringify;
   const createNullObj = Object.create;
-  // Congelar cefriumQuery en document_start impide que scripts de la página la reemplacen para espiar tokens NXR.
+  const objectAssign = Object.assign;
+  const promiseCtor = typeof Promise === 'function' ? Promise : null;
+  // Congelar cefriumQuery y las primitivas JSON en document_start impide que scripts de la página
+  // las reemplacen para espiar tokens NXR al serializar llamadas nativas.
   try {
     Object.defineProperty(globalThis, 'cefriumQuery', {
       value: query,
       writable: false,
       configurable: false
+    });
+  } catch (_) {}
+  try {
+    const bag = createNullObj(null);
+    bag.query = query;
+    bag.jsonParse = jsonParse;
+    bag.jsonStringify = jsonStringify;
+    bag.createNullObj = createNullObj;
+    bag.objectAssign = objectAssign;
+    bag.Promise = promiseCtor;
+    Object.freeze(bag);
+    Object.defineProperty(globalThis, '__nexoIntrinsics', {
+      value: bag,
+      writable: false,
+      configurable: false,
+      enumerable: false
     });
   } catch (_) {}
 

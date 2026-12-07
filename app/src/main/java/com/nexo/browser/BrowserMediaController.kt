@@ -137,6 +137,10 @@ object BrowserMediaController {
         listener?.onBrowserMediaStateChanged()
     }
 
+    fun detach(target: Listener) {
+        if (listener === target) listener = null
+    }
+
     fun onActivated(
         tab: BrowserTab,
         media: EngineMedia
@@ -501,7 +505,12 @@ object BrowserMediaController {
 
     fun play(tabId: String) {
         val entry = entries[tabId] ?: return
-        main.post { runCatching { entry.mediaSession.play() } }
+        val session = sessionFor(tabId)
+        main.post {
+            runCatching { entry.mediaSession.play() }
+            runCatching { ExtensionManager.sendPipCommand(session, "play") }
+            runCatching { PageBridge.sendMediaSessionCommand(session, "play") }
+        }
     }
 
     // La recuperación de PiP también debe respetar los botones de la notificación.

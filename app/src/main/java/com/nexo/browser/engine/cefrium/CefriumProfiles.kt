@@ -100,18 +100,21 @@ internal object CefriumProfiles {
             profile.cookieManager.removeAllCookies {
                 runCatching {
                     profile.listSiteData { sites ->
-                        if (sites.isEmpty()) {
-                            finish(true)
-                            return@listSiteData
-                        }
-                        val remaining = java.util.concurrent.atomic.AtomicInteger(sites.size)
-                        sites.forEach { site ->
-                            runCatching {
-                                profile.clearSiteData(site.site) {
-                                    if (remaining.decrementAndGet() == 0) finish(true)
-                                }
-                            }.onFailure { finish(false) }
-                        }
+                        runCatching {
+                            val list = sites.orEmpty()
+                            if (list.isEmpty()) {
+                                finish(true)
+                                return@runCatching
+                            }
+                            val remaining = java.util.concurrent.atomic.AtomicInteger(list.size)
+                            list.forEach { site ->
+                                runCatching {
+                                    profile.clearSiteData(site.site) {
+                                        if (remaining.decrementAndGet() == 0) finish(true)
+                                    }
+                                }.onFailure { finish(false) }
+                            }
+                        }.onFailure { finish(false) }
                     }
                 }.onFailure { finish(false) }
             }
@@ -140,8 +143,7 @@ internal object CefriumProfiles {
             runCatching {
                 profile.setProxyErrorListener { browser, url, error, mainFrame ->
                     if (!mainFrame) return@setProxyErrorListener
-                    val host = url?.let { com.nexo.browser.shield.UrlParts.host(it) } ?: "?"
-                    EngineDiagnostics.log("error de proxy Burner ($error) en $host")
+                    EngineDiagnostics.log("error de proxy Burner ($error) en [burner]")
                     val session = CefriumEngine.sessionOf(browser)
                     TabManager.allTabs().firstOrNull { tab ->
                         (session != null && tab.session === session) || tab.burnerId == contextId

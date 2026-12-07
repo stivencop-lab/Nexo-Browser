@@ -30,6 +30,8 @@ class PullRefreshLayout @JvmOverloads constructor(
 ) : FrameLayout(context, attrs) {
     var enabledForPage: () -> Boolean = { true }
     var onRefresh: () -> Unit = {}
+    /** Recorte superior (barra de estado / muesca) para que el indicador nunca quede tapado. */
+    var topInsetPx: Int = 0
 
     private val density = resources.displayMetrics.density
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
@@ -144,7 +146,7 @@ class PullRefreshLayout @JvmOverloads constructor(
     private fun showPull(raw: Float) {
         val distance = dampen(raw)
         val progress = (distance / threshold).coerceIn(0f, 1f)
-        indicator.translationY = distance - size * 0.5f
+        indicator.translationY = topInsetPx + distance - size * 0.5f
         indicator.alpha = 0.35f + progress * 0.65f
         indicator.rotation = progress * 270f
         val scale = 0.6f + progress * 0.4f
@@ -155,7 +157,7 @@ class PullRefreshLayout @JvmOverloads constructor(
 
     private fun startRefresh() {
         refreshing = true
-        indicator.animate().translationY(threshold * 0.55f).scaleX(1f).scaleY(1f).alpha(1f).setDuration(150L).start()
+        indicator.animate().translationY(topInsetPx + threshold * 0.55f).scaleX(1f).scaleY(1f).alpha(1f).setDuration(150L).start()
         animator?.cancel()
         animator = ValueAnimator.ofFloat(0f, 360f).apply {
             duration = 700L

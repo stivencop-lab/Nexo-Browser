@@ -139,6 +139,7 @@ object CefriumEngine : BrowserEngine {
             all + TabManager.allTabs().mapNotNull { it.burnerId }.distinct()
                 .map { CefriumProfile.get(CefriumProfiles.burnerName(it)) }
         }
+        SpareRendererPool.clear()
         val cacheCleared = TabManager.liveSessions().filterIsInstance<CefriumEngineSession>()
             .map { it.clearCache() }.all { it }
         TabManager.closeAllSessionsKeepingState()

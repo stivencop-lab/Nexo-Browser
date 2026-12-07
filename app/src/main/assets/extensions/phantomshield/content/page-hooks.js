@@ -89,9 +89,11 @@
     'accounts.google.com', 'appleid.apple.com', 'login.microsoftonline.com', 'login.live.com',
     'github.com', 'facebook.com', 'twitter.com', 'x.com', 'linkedin.com', 'pinterest.com',
     'reddit.com', 'wa.me', 'whatsapp.com', 't.me', 'telegram.me', 'paypal.com', 'stripe.com',
-    'mercadopago.com', 'mercadolibre.com', 'google.com', 'youtube.com', 'discord.com', 'tiktok.com'
+    'stripe.network', 'mercadopago.com', 'mercadolibre.com', 'google.com', 'youtube.com',
+    'discord.com', 'tiktok.com', 'auth0.com', 'okta.com', 'clerk.accounts.dev', 'firebaseapp.com',
+    'adyen.com', 'klarna.com', 'braintreegateway.com', 'redsys.es', 'payu.com'
   ];
-  const INTENT_WORDS = /(share|compart|tweet|post|login|log in|sign|inici|acceder|entrar|pay|pag|checkout|comprar|donat|auth|google|apple|microsoft|github|facebook|whatsapp|telegram|linkedin|pinterest|reddit)/i;
+  const INTENT_WORDS = /(share|compart|tweet|post|login|log in|sign|inici|acceder|entrar|pay|pag|checkout|comprar|donat|auth|continuar|siguiente|confirmar|verify|connect|google|apple|microsoft|github|facebook|whatsapp|telegram|linkedin|pinterest|reddit)/i;
   const TWO_PART_SUFFIX = /\.(?:com?|org|net|gov|edu|ac)\.[a-z]{2}$/;
 
   function siteOf(host) {
@@ -228,7 +230,18 @@
     }
 
     function opensWindow(element) {
-      return /^_(?:blank|new)$|^[^_]/i.test((element.getAttribute && element.getAttribute('target')) || '');
+      const target = (element.getAttribute && element.getAttribute('target')) || '';
+      if (!target) return false;
+      if (/^_(?:blank|new)$/i.test(target)) return true;
+      if (target[0] === '_') return false;
+      // Si el destino coincide con un <iframe name="..."> existente (p. ej. 3-D Secure), no abre una ventana nueva.
+      try {
+        const frames = document.querySelectorAll('iframe[name], frame[name]');
+        for (const frame of frames) {
+          if (frame.getAttribute('name') === target) return false;
+        }
+      } catch (_) {}
+      return true;
     }
 
     /** Un enlace "pulsado" por un script hacia otro sitio en una pestaña nueva. */

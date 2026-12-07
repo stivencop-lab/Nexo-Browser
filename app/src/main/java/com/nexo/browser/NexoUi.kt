@@ -524,9 +524,13 @@ object NexoUi {
             alpha = 0f
             translationY = dp(activity, 16f).toFloat()
         }
+        val bottomInset = androidx.core.view.ViewCompat.getRootWindowInsets(host)?.getInsets(
+            androidx.core.view.WindowInsetsCompat.Type.systemBars() or androidx.core.view.WindowInsetsCompat.Type.ime()
+        )?.bottom ?: 0
+        val chromeExtra = if (activity is MainActivity) dp(activity, 76f) else 0
         host.addView(toast, android.widget.FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-        ).apply { bottomMargin = dp(activity, 28f) })
+        ).apply { bottomMargin = bottomInset + chromeExtra + dp(activity, 20f) })
         NexoMotion.spring(toast, androidx.dynamicanimation.animation.DynamicAnimation.ALPHA, 1f)
         NexoMotion.spring(toast, androidx.dynamicanimation.animation.DynamicAnimation.TRANSLATION_Y, 0f)
         toast.postDelayed({

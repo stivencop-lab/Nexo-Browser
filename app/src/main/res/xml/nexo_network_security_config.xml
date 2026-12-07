@@ -17,8 +17,18 @@
         <domain includeSubdomains="false">api.anthropic.com</domain>
         <domain includeSubdomains="false">openrouter.ai</domain>
         <domain includeSubdomains="false">generativelanguage.googleapis.com</domain>
+        <domain includeSubdomains="false">api.groq.com</domain>
+        <domain includeSubdomains="false">api.deepseek.com</domain>
+        <domain includeSubdomains="false">api.mistral.ai</domain>
+        <domain includeSubdomains="false">api.x.ai</domain>
         <domain includeSubdomains="false">api.deepgram.com</domain>
         <domain includeSubdomains="false">api.deepl.com</domain>
         <domain includeSubdomains="false">api-free.deepl.com</domain>
+        <domain includeSubdomains="false">api.mail.tm</domain>
+        <domain includeSubdomains="false">translate.googleapis.com</domain>
+        <domain includeSubdomains="false">suggestqueries.google.com</domain>
+        <domain includeSubdomains="false">chrome.cloudflare-dns.com</domain>
+        <domain includeSubdomains="false">dns.google</domain>
+        <domain includeSubdomains="false">dns.quad9.net</domain>
     </domain-config>
 </network-security-config>

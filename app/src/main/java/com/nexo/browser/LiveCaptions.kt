@@ -189,6 +189,10 @@ object LiveCaptions {
 
     fun attach(value: Listener?) { listener = value }
 
+    fun detach(target: Listener) {
+        if (listener === target) listener = null
+    }
+
     fun isActive(session: EngineSession?): Boolean = session != null && active.containsKey(session)
 
     fun state(session: EngineSession?): State = session?.let { active[it]?.state } ?: State.OFF
@@ -282,6 +286,11 @@ object LiveCaptions {
             return false
         }
         val app = context.applicationContext
+        val tab = TabManager.tabForSession(session)
+        if (tab?.networkProfile?.let { it.type != "direct" } == true) {
+            TabManager.notifyMessage("Los subtítulos con servicios externos están desactivados en pestañas con proxy.")
+            return false
+        }
         val stream = Stream(session).apply {
             language = BrowserPrefs.captionLanguage(app)
             appliedTarget = BrowserPrefs.captionTranslateTo(app)
@@ -937,6 +946,10 @@ object LiveCaptions {
 
     private fun flushUsage(stream: Stream, force: Boolean = false) {
         if (stream.unsavedMs < 1000 || (!force && stream.unsavedMs < 10_000)) return
+        if (TabManager.tabForSession(stream.session)?.isPrivate == true) {
+            stream.unsavedMs %= 1000
+            return
+        }
         val context = AppContext.get()
         BrowserPrefs.addCaptionSeconds(context, (stream.unsavedMs / 1000).toInt())
         stream.unsavedMs %= 1000
@@ -957,8 +970,10 @@ object LiveCaptions {
         val separateSpeakers = stream.separateSpeakers && !stream.speakerDetectionRejected
         // En «Automático», si el título de la pestaña es claramente japonés o coreano,
         // conectar directo en modo monolingüe mejora la precisión y corta palabras fantasma en música.
+        val tab = TabManager.tabForSession(stream.session)
+        val isPrivate = tab?.isPrivate == true
         val listenLang = if (stream.language == "multi") {
-            CaptionProtocol.preferredAutoLanguage(TabManager.tabForSession(stream.session)?.title)
+            if (isPrivate) "multi" else CaptionProtocol.preferredAutoLanguage(tab?.title)
         } else {
             stream.language
         }
@@ -1014,7 +1029,8 @@ object LiveCaptions {
                 val code = response?.code
                 response?.close()
                 com.nexo.browser.engine.cefrium.EngineDiagnostics.log(
-                    "subtítulos Deepgram fallo: http=${code ?: "red"} (${t.javaClass.simpleName}) modelo=$model lang=$listenLang"
+                    "subtítulos Deepgram fallo: http=${code ?: "red"} (${t.javaClass.simpleName}) modelo=$model" +
+                        if (isPrivate) "" else " lang=$listenLang"
                 )
                 main.post {
                     if (active[stream.session] !== stream || stream.generation != generation) return@post

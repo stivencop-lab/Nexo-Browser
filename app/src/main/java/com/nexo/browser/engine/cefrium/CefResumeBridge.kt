@@ -406,8 +406,10 @@ internal class CefResumeBridge(
         val old = snapshot
         snapshot = null
         snapshotIsBlack = false
-        if (old != null && !old.isRecycled) {
-            overlay.setImageDrawable(null)
+        val wasVisible = overlay.visibility == View.VISIBLE
+        overlay.animate().cancel()
+        overlay.setImageDrawable(null)
+        if (!wasVisible && old != null && !old.isRecycled) {
             old.recycle()
         }
     }

@@ -39,7 +39,7 @@ class MediaPlaybackService : Service() {
     private var artwork: Bitmap? = null
     private var lastMetadataKey = ""
     private var foreground = false
-    private var closed = false
+    @Volatile private var closed = false
     private val expirePaused = Runnable { refreshFromController() }
 
     override fun onCreate() {
@@ -104,9 +104,11 @@ class MediaPlaybackService : Service() {
 
     private fun shutdown() {
         closed = true
+        if (instance === this) instance = null
+        startRequested = false
         main.removeCallbacks(expirePaused)
         runCatching { session?.isActive = false }
-        if (foreground) stopForeground(Service.STOP_FOREGROUND_REMOVE)
+        if (foreground) runCatching { stopForeground(Service.STOP_FOREGROUND_REMOVE) }
         foreground = false
         runCatching { getSystemService(NotificationManager::class.java)?.cancel(NOTIFICATION_ID) }
         stopSelf()
@@ -240,8 +242,13 @@ class MediaPlaybackService : Service() {
         else runCatching { SiteIconStore.cached("https://${state.host}/") }.getOrNull()
 
     private fun promoteToForeground(notification: Notification) {
-        startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
-        foreground = true
+        runCatching {
+            startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+            foreground = true
+        }.onFailure { error ->
+            android.util.Log.w("NexoMedia", "No se pudo pasar servicio multimedia a primer plano", error)
+            shutdown()
+        }
     }
 
     private fun openAppIntent(): PendingIntent = PendingIntent.getActivity(
@@ -362,8 +369,8 @@ class MediaPlaybackService : Service() {
             val enabled = BrowserPrefs.backgroundMedia(app)
             val current = instance
 
-            if (current != null) {
-                main.post { if (instance === current) current.refreshFromController() }
+            if (current != null && !current.closed) {
+                main.post { if (instance === current && !current.closed) current.refreshFromController() }
                 return
             }
             // Una pausa sin servicio en marcha no lo arranca: solo la reproducción.

@@ -108,7 +108,15 @@ object PhantomShieldPanel {
                 if (url.startsWith(PhantomShield.BASE_URL)) return false
                 if (request.isForMainFrame && UrlSafety.isWebUrl(url)) {
                     dialog.dismiss()
-                    TabManager.createTab(url)
+                    val active = TabManager.activeTab()
+                    TabManager.createTab(
+                        url = url,
+                        isPrivate = active?.isPrivate == true,
+                        activate = true,
+                        groupName = active?.groupName,
+                        burnerId = active?.burnerId,
+                        networkProfile = active?.networkProfile
+                    )
                 }
                 return true
             }
@@ -126,11 +134,11 @@ object PhantomShieldPanel {
                 val page = runCatching { browser.url }.getOrNull()?.takeIf { it.startsWith(PhantomShield.BASE_URL) }
                     ?: (PhantomShield.BASE_URL + "popup/popup.html")
                 if (++recoveries > MAX_RENDERER_RECOVERIES || browser.isClosed || !dialog.isShowing) {
-                    dialog.dismiss()
+                    runCatching { dialog.dismiss() }
                     return
                 }
                 activity.window.decorView.post {
-                    if (!browser.isClosed && dialog.isShowing) runCatching { browser.loadUrl(page) }.onFailure { dialog.dismiss() }
+                    if (!browser.isClosed && dialog.isShowing) runCatching { browser.loadUrl(page) }.onFailure { runCatching { dialog.dismiss() } }
                 }
             }
 
@@ -144,7 +152,15 @@ object PhantomShieldPanel {
                 popup.close()
                 if (userGesture && url != null && UrlSafety.isWebUrl(url)) {
                     dialog.dismiss()
-                    TabManager.createTab(url)
+                    val active = TabManager.activeTab()
+                    TabManager.createTab(
+                        url = url,
+                        isPrivate = active?.isPrivate == true,
+                        activate = true,
+                        groupName = active?.groupName,
+                        burnerId = active?.burnerId,
+                        networkProfile = active?.networkProfile
+                    )
                 }
                 return true
             }

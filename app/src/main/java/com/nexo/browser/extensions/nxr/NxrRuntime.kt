@@ -573,7 +573,7 @@ object NxrRuntime {
                             for (payload in payloads) {
                                 session.evaluateInMainFrame("if (location.href === new URL($expectedUrl).href) {\n$payload\n}") {}
                             }
-                            if (payloads.isNotEmpty()) recordInjection(ext.id, host)
+                            if (payloads.isNotEmpty()) recordInjection(ext.id, if (session.isPrivate) "[privada]" else host)
                         }
                     }
                 }

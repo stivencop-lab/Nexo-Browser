@@ -229,11 +229,17 @@
   }
 
   function nodeLooksLikeAd(node) {
+    if (!generic) return false;
+    try {
+      // No ocultar tarjetas legítimas de clasificados/ecommerce ni contenido dentro de diálogos o formularios.
+      if (node.closest && node.closest('form, [role="dialog"], [role="main"] a[href], article a[href]')) return false;
+    } catch (_) {}
     const className = typeof node.className === 'string' ? node.className.toLowerCase() : '';
     const id = (node.id || '').toLowerCase();
-    return /(^|[\s_-])ad(?:s|vert)?([\s_-]|$)/.test(className) ||
-      /(^|[_-])ad(?:s|vert)?([_-]|$)/.test(id) ||
-      className.includes('sponsored-post');
+    // Exigir tokens específicos de publicidad (evita ocultar .ad-card/.ad-item en clasificados).
+    if (/(^|[\s_-])(?:advert(?:isement)?|ad[-_]?(?:banner|slot|unit|wrapper|container|box)|sponsored-post)([\s_-]|$)/.test(className)) return true;
+    if (/(^|[_-])(?:advert(?:isement)?|ad[-_]?(?:banner|slot|unit|wrapper|container|box))([_-]|$)/.test(id)) return true;
+    return false;
   }
 
   function startObserver() {

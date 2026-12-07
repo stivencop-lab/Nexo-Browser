@@ -588,6 +588,7 @@ object NexoMediaEngine {
         private var scrubbingSeekBar = false
         private var fit = MediaGestures.Fit.CONTAIN
         private var savedOrientation: Int? = null
+        private var savedBrightness: Float? = null
 
         // Estado optimista breve para respuesta instantánea al pulsar Play/Mute/Loop.
         private var optimisticPlaying: Boolean? = null
@@ -708,6 +709,14 @@ object NexoMediaEngine {
             if (hostContainer.touchFilter != null) hostContainer.touchFilter = null
             savedOrientation?.let { runCatching { activity.requestedOrientation = it } }
             savedOrientation = null
+            savedBrightness?.let { orig ->
+                runCatching {
+                    val attrs = activity.window.attributes
+                    attrs.screenBrightness = orig
+                    activity.window.attributes = attrs
+                }
+            }
+            savedBrightness = null
             overlayRoot?.let { (it.parent as? ViewGroup)?.removeView(it) }
             overlayRoot = null
             topScrim = null
@@ -1321,9 +1330,12 @@ object NexoMediaEngine {
                     targets.forEach { it.alpha = 1f }
                 }
                 syncState()
+                main.removeCallbacks(tickRunnable)
+                main.postDelayed(tickRunnable, 250L)
                 scheduleAutoHide()
             } else {
                 main.removeCallbacks(hideControlsTask)
+                main.removeCallbacks(tickRunnable)
                 val targets = activeControlViews()
                 if (animate && !NexoUi.reducedMotion(activity) && targets.isNotEmpty()) {
                     var remaining = targets.size
@@ -1758,6 +1770,7 @@ object NexoMediaEngine {
                     val fraction = dy / (root.height * 0.6f).coerceAtLeast(180f)
                     val next = MediaGestures.brightness(startBrightness, fraction)
                     val attrs = activity.window.attributes
+                    if (savedBrightness == null) savedBrightness = attrs.screenBrightness
                     attrs.screenBrightness = next
                     activity.window.attributes = attrs
                     showHud("Brillo ${(next * 100).roundToInt()} %", next)

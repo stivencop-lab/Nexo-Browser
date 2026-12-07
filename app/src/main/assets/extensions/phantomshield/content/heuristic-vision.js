@@ -42,10 +42,17 @@
     const header = article.querySelector('header, h1, h2, h3, h4, [role="heading"]');
     if (!header) return false;
     const region = header.parentElement || header;
-    const text = normalizeText(region.textContent);
-    return sponsoredTerms.some(function(term) {
-      return text.includes(term);
-    });
+    // Inspeccionar solo insignias compactas del encabezado (evita ocultar publicaciones que mencionen "publicidad" en el cuerpo).
+    const candidates = region.querySelectorAll('a, span, div');
+    for (const el of candidates) {
+      if (el.children.length > 1) continue;
+      const text = normalizeText(el.textContent).trim();
+      if (!text || text.length > 32) continue;
+      if (sponsoredTerms.some(function(term) { return text === term || text.startsWith(term + ' ') || text.endsWith(' ' + term); })) {
+        return true;
+      }
+    }
+    return false;
   }
 
   function scan() {

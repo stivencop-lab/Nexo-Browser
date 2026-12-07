@@ -27,31 +27,60 @@ object PerfLog {
 
     private val pageStarts = java.util.WeakHashMap<EngineSession, Long>()
     private val frameListeners = java.util.WeakHashMap<Activity, android.view.Window.OnFrameMetricsAvailableListener>()
+    private val pending = java.util.concurrent.ConcurrentHashMap<String, MutableList<Double>>()
+    private val flushScheduled = java.util.concurrent.atomic.AtomicBoolean(false)
     @Volatile private var startupRecorded = false
     private val frameThread by lazy { HandlerThread("NexoFrames").apply { start() } }
-    private val io by lazy { java.util.concurrent.Executors.newSingleThreadExecutor() }
+    private val io by lazy { java.util.concurrent.Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "NexoPerfIo").apply { isDaemon = true } } }
 
     fun record(context: Context, kind: String, value: Double) {
         if (!value.isFinite()) return
         val app = context.applicationContext
-        io.execute {
-            runCatching {
-                val prefs = app.getSharedPreferences(FILE, Context.MODE_PRIVATE)
-                val list = runCatching { JSONArray(prefs.getString(kind, "[]")) }.getOrDefault(JSONArray())
-                list.put(value)
-                while (list.length() > MAX) list.remove(0)
-                prefs.edit().putString(kind, list.toString()).apply()
+        val list = pending.computeIfAbsent(kind) { java.util.Collections.synchronizedList(ArrayList(16)) }
+        synchronized(list) {
+            list.add(value)
+            if (list.size > MAX) list.removeAt(0)
+        }
+        if (flushScheduled.compareAndSet(false, true)) {
+            io.schedule({ flushNow(app) }, 15L, java.util.concurrent.TimeUnit.SECONDS)
+        }
+    }
+
+    private fun flushNow(app: Context) {
+        flushScheduled.set(false)
+        val snapshot = HashMap<String, List<Double>>()
+        for ((kind, list) in pending) {
+            val drained = synchronized(list) {
+                if (list.isEmpty()) emptyList() else ArrayList(list).also { list.clear() }
             }
+            if (drained.isNotEmpty()) snapshot[kind] = drained
+        }
+        if (snapshot.isEmpty()) return
+        runCatching {
+            val prefs = app.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+            val editor = prefs.edit()
+            for ((kind, additions) in snapshot) {
+                val arr = runCatching { JSONArray(prefs.getString(kind, "[]")) }.getOrDefault(JSONArray())
+                for (v in additions) arr.put(v)
+                while (arr.length() > MAX) arr.remove(0)
+                editor.putString(kind, arr.toString())
+            }
+            editor.apply()
         }
     }
 
     fun values(context: Context, kind: String): List<Double> {
         val raw = context.getSharedPreferences(FILE, Context.MODE_PRIVATE).getString(kind, "[]")
         val list = runCatching { JSONArray(raw) }.getOrDefault(JSONArray())
-        return (0 until list.length()).map { list.optDouble(it) }.filter { !it.isNaN() }
+        val out = (0 until list.length()).map { list.optDouble(it) }.filter { !it.isNaN() }.toMutableList()
+        pending[kind]?.let { buf -> synchronized(buf) { out.addAll(buf) } }
+        return if (out.size > MAX) out.takeLast(MAX) else out
     }
 
-    fun clear(context: Context) = context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().clear().apply()
+    fun clear(context: Context) {
+        pending.clear()
+        context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().clear().apply()
+    }
 
     /** Mediana y p95 de una lista (puro, probado en la JVM). */
     fun summary(values: List<Double>): Pair<Double, Double>? {
@@ -93,12 +122,13 @@ object PerfLog {
         }
         var frames = 0
         var slow = 0
+        val app = activity.applicationContext
         val listener = android.view.Window.OnFrameMetricsAvailableListener { _, metrics, _ ->
             val total = metrics.getMetric(FrameMetrics.TOTAL_DURATION) / 1_000_000.0
             frames++
             if (total > 17.0) slow++
             if (frames >= 120) {
-                record(activity, "fluidez", slow * 100.0 / frames)
+                record(app, "fluidez", slow * 100.0 / frames)
                 frames = 0; slow = 0
             }
         }
@@ -112,6 +142,8 @@ object PerfLog {
     fun detach(activity: Activity) {
         val listener = synchronized(frameListeners) { frameListeners.remove(activity) } ?: return
         runCatching { activity.window.removeOnFrameMetricsAvailableListener(listener) }
+        val app = activity.applicationContext
+        io.execute { flushNow(app) }
     }
 
     fun onPageStart(session: EngineSession) { pageStarts[session] = SystemClock.elapsedRealtime() }

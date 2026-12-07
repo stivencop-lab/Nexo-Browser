@@ -175,6 +175,7 @@ class PlaybackCaptureService : Service() {
     private var projection: MediaProjection? = null
     private var recorder: AudioRecord? = null
     @Volatile private var running = false
+    @Volatile private var captureThreadStarted = false
     private var closing = false
     private val main = Handler(Looper.getMainLooper())
     // Si el video está sonando (lo actualiza el hilo principal cada segundo).
@@ -273,7 +274,7 @@ class PlaybackCaptureService : Service() {
             }
             return START_NOT_STICKY
         }
-        if (closing) { LiveCaptions.onPageError(this,grant.session,"android_capture","La captura anterior se está cerrando. Vuelve a autorizar desde CC."); stopSelf(); return START_NOT_STICKY }
+        if (closing) { LiveCaptions.onPageError(this,grant.session,"android_capture","La captura anterior se está cerrando. Vuelve a autorizar desde CC."); runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }; stopSelf(); return START_NOT_STICKY }
         PlaybackAudioCapture.service = this
         session = grant.session
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
@@ -301,6 +302,7 @@ class PlaybackCaptureService : Service() {
             recorder = audio
             check(LiveCaptions.startDeviceAudio(grant.session, grant.token))
             running = true
+            captureThreadStarted = true
             main.post(playbackWatch)
             Thread({
                 runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO) }
@@ -375,6 +377,9 @@ class PlaybackCaptureService : Service() {
                 } catch (err: Exception) {
                     com.nexo.browser.engine.cefrium.EngineDiagnostics.log("captura Android interrumpida", err)
                     main.post { if (running) fail("Android no pudo seguir capturando el audio del reproductor.") }
+                } finally {
+                    runCatching { audio.stop() }
+                    runCatching { audio.release() }
                 }
             }, "NexoPlaybackCapture").start()
         } catch (err: Exception) {
@@ -409,7 +414,8 @@ class PlaybackCaptureService : Service() {
         closing = true; running = false
         main.removeCallbacks(playbackWatch)
         val audio = recorder; recorder = null
-        runCatching { audio?.stop() }; runCatching { audio?.release() }
+        runCatching { audio?.stop() }
+        if (!captureThreadStarted) runCatching { audio?.release() }
         val consent = projection; projection = null
         runCatching { consent?.unregisterCallback(callback) }; runCatching { consent?.stop() }
         if (PlaybackAudioCapture.service === this) {
