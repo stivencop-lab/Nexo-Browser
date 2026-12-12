@@ -323,8 +323,8 @@ object NexoReader {
                 androidx.core.view.WindowInsetsCompat.Type.systemBars() or
                     androidx.core.view.WindowInsetsCompat.Type.displayCutout()
             )
-            topBar.setPadding(topBarPad + bars.left, topBarPad + bars.top, topBarPad + bars.right, topBarPad)
-            v.setPadding(0, 0, 0, bars.bottom)
+            // La barra de lectura y los controles de voz también necesitan los recortes laterales.
+            v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
             insets
         }
         val backBtn = ImageButton(activity).apply {

@@ -283,17 +283,7 @@ class MainActivity :
         if (savedInstanceState == null) handleNavigationIntent(intent)
     }
 
-    /**
-     * Target SDK 35 dibuja la ventana bajo las barras del sistema. El dock
-     * contiene controles interactivos, así que no puede quedar debajo de la
-     * barra de navegación ni del teclado: se desplaza con el inset inferior.
-     */
-    /**
-     * Lienzo edge-to-edge: cada capa toma su inset una sola vez. Los recortes laterales van al
-     * contenido; la barra de estado al velo y a los avisos superiores; la navegación y el
-     * teclado al cromo inferior. La página web empieza bajo la barra de estado (Cefrium no
-     * expone insets de viewport) y fluye por detrás del cromo inferior de cristal.
-     */
+    /** La ventana aplica aquí los recortes laterales y reparte los verticales por capa. */
     private fun configureSystemInsets() {
         val content = findViewById<View>(android.R.id.content)
         ViewCompat.setOnApplyWindowInsetsListener(content) { view, insets ->
@@ -305,6 +295,7 @@ class MainActivity :
             view.setPadding(safe.left, 0, safe.right, 0)
             safeTop = safe.top
             safeBottom = safe.bottom
+            fullscreenMediaOverlay?.setVerticalInsets(safeTop, safeBottom)
             imeBottom = ime
             layoutEdgeToEdge()
             WindowInsetsCompat.Builder(insets)
@@ -313,8 +304,18 @@ class MainActivity :
         }
         ViewCompat.requestApplyInsets(content)
         // Se llama antes de bindViews(): se busca la vista directamente.
-        findViewById<View>(R.id.bottomChrome).addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
-            if (bottom - top != oldBottom - oldTop) layoutEdgeToEdge()
+        val resize = View.OnLayoutChangeListener { view, _, top, _, bottom, _, oldTop, _, oldBottom ->
+            if (bottom - top != oldBottom - oldTop) {
+                if (view.id == R.id.bottomChrome && chromeScrollHidden) {
+                    NexoMotion.slide(view, chromeHideTravel())
+                }
+                layoutEdgeToEdge()
+            }
+        }
+        findViewById<View>(R.id.bottomChrome).addOnLayoutChangeListener(resize)
+        findViewById<View>(R.id.topOverlay).addOnLayoutChangeListener(resize)
+        findViewById<View>(R.id.chromeStage).addOnLayoutChangeListener { _, _, top, _, _, _, oldTop, _, _ ->
+            if (top != oldTop) layoutEdgeToEdge()
         }
     }
 
@@ -324,38 +325,36 @@ class MainActivity :
     /** Reparte insets y huecos entre página, velo y cromo según el modo actual. */
     private fun layoutEdgeToEdge() {
         if (!::bottomChrome.isInitialized || !::startPage.isInitialized || !::nexoAiPill.isInitialized || !::browserFrame.isInitialized) return
-        val hideBars = fullScreenActive || nexoPlayerActive || isInPictureInPictureMode
+        val hideBars = immersive || bottomChrome.visibility != View.VISIBLE
         val top = if (hideBars) 0 else safeTop
         val bottomInset = maxOf(safeBottom, imeBottom)
         if (statusScrim.layoutParams.height != top) {
             statusScrim.layoutParams = statusScrim.layoutParams.apply { height = top }
         }
-        if (topOverlay.paddingTop != top) topOverlay.setPadding(0, top, 0, 0)
-        val bottomPad = if (hideBars) 0 else bottomInset + NexoUi.dp(this, 2f)
-        if (bottomChrome.paddingBottom != bottomPad) bottomChrome.setPadding(0, 0, 0, bottomPad)
         val startVisible = startPage.visibility == View.VISIBLE
-        // Página: bajo la barra de estado; por detrás del cromo Liquid; sobre el teclado (solo para campos web, no al escribir en omnibox/buscar).
-        val nativeEditing = (::omnibox.isInitialized && omnibox.hasFocus()) ||
-            (::findInput.isInitialized && findInput.hasFocus())
-        val pageTop = if (hideBars || startVisible || liquidChrome) 0 else top
-        val pageBottom = when {
-            hideBars -> 0
-            imeBottom > 0 && !nativeEditing -> imeBottom
-            !liquidChrome && bottomChrome.visibility == View.VISIBLE -> bottomChrome.height
-            else -> 0
+        browserFrame.fitBrowserViewport(
+            topOverlay, bottomChrome, top, bottomInset, startVisible,
+            chromeHidden = chromeScrollHidden,
+            immersive = hideBars
+        )
+        startPage.setSafeArea(
+            if (hideBars) 0 else maxOf(top, topOverlay.height),
+            if (hideBars) 0 else maxOf(bottomInset, bottomChrome.height)
+        )
+        syncFloatingControls()
+    }
+
+    /** Los controles flotantes ya se mueven con el marco. No trasladarlos dos veces al plegar. */
+    private fun syncFloatingControls() {
+        if (!::bottomChrome.isInitialized || !::nexoAiPill.isInitialized ||
+            !::playerButton.isInitialized || !::miniPlayerButton.isInitialized || !::captionsButton.isInitialized
+        ) return
+        val collapsed = !immersive && (chromeScrollHidden || dockScrollHidden)
+        val lift = when {
+            immersive -> NexoUi.dp(this, 12f)
+            startPage.visibility == View.VISIBLE -> bottomChrome.height + NexoUi.dp(this, 6f)
+            else -> NexoUi.dp(this, 6f)
         }
-        browserFrame.topInsetPx = if (pageTop == 0) top else 0
-        (browserFrame.layoutParams as android.widget.FrameLayout.LayoutParams).let { lp ->
-            if (lp.topMargin != pageTop || lp.bottomMargin != pageBottom) {
-                lp.topMargin = pageTop
-                lp.bottomMargin = pageBottom
-                browserFrame.layoutParams = lp
-            }
-        }
-        // La página de inicio sí llega hasta arriba: reserva su propio aire.
-        startPage.setSafeArea(top, if (hideBars) 0 else bottomChrome.height)
-        // Píldora AI y chips de video siempre por encima del cromo flotante y coordinados con el plegado.
-        val lift = if (hideBars) NexoUi.dp(this, 12f) else (bottomChrome.height - pageBottom).coerceAtLeast(0) + NexoUi.dp(this, 6f)
         val videoChips = findViewById<View>(R.id.videoChips)
         val chipsVisible = miniPlayerButton.visibility == View.VISIBLE ||
             playerButton.visibility == View.VISIBLE ||
@@ -371,42 +370,7 @@ class MainActivity :
         (videoChips.layoutParams as? android.widget.FrameLayout.LayoutParams)?.let { lp ->
             if (lp.bottomMargin != lift) { lp.bottomMargin = lift; videoChips.layoutParams = lp }
         }
-        syncFloatingControls(animated = false)
-    }
-
-    /**
-     * Alinea suavemente Mini video, Reproductor, CC y la píldora de Nexo AI cuando la barra inferior se pliega
-     * al hacer scroll, y compacta la píldora AI para evitar solapamientos en pantallas estrechas.
-     */
-    private fun syncFloatingControls(animated: Boolean) {
-        if (!::bottomChrome.isInitialized || !::nexoAiPill.isInitialized ||
-            !::playerButton.isInitialized || !::miniPlayerButton.isInitialized || !::captionsButton.isInitialized
-        ) return
-        val videoChips = findViewById<View>(R.id.videoChips) ?: return
-        val hideBars = fullScreenActive || nexoPlayerActive || isInPictureInPictureMode
-        val collapsed = !hideBars && (chromeScrollHidden || dockScrollHidden)
-        val dropPx = when {
-            hideBars -> 0f
-            // La barra salió de la pantalla: los botones bajan con ella hasta el borde seguro.
-            chromeScrollHidden && liquidChrome -> (bottomChrome.height - safeBottom).coerceAtLeast(0).toFloat()
-            dockScrollHidden && !liquidChrome -> {
-                browserDock.height.takeIf { it > 0 }?.toFloat() ?: NexoUi.dp(this, 52f).toFloat()
-            }
-            else -> 0f
-        }
-        val chipsVisible = miniPlayerButton.visibility == View.VISIBLE ||
-            playerButton.visibility == View.VISIBLE ||
-            captionsButton.visibility == View.VISIBLE
-        val narrowScreen = currentWindowWidthPx() < NexoUi.dp(this, 440f)
-        val agentLive = com.nexo.browser.ai.NexoAiController.snapshot().activeAgentRequest != null
         nexoAiPill.setCompact(!agentLive && (collapsed || (chipsVisible && narrowScreen)))
-        nexoAiPill.setChromeOffsetY(dropPx, animated = animated)
-
-        // Solo se desplazan: sin encogerse ni atenuarse (el efecto de «irse hacia atrás» no gustaba).
-        videoChips.scaleX = 1f
-        videoChips.scaleY = 1f
-        videoChips.alpha = 1f
-        if (animated) NexoMotion.slide(videoChips, dropPx) else videoChips.translationY = dropPx
     }
 
     /** Sustituye el hueco del layout por la vista de página del motor, en su mismo sitio. */
@@ -498,7 +462,7 @@ class MainActivity :
             if (!isFinishing && !isDestroyed) {
                 ThemeManager.styleAiSparkButton(this, aiButton, snap.indicatorState)
                 nexoAiPill.render(this, snap)
-                syncFloatingControls(animated = false)
+                syncFloatingControls()
             }
         }
         aiControllerObserver?.let { com.nexo.browser.ai.NexoAiController.observe(it) }
@@ -1829,7 +1793,7 @@ class MainActivity :
             (bottomChrome.getTag(R.id.nexo_spring_ty) as? androidx.dynamicanimation.animation.SpringAnimation)?.cancel()
             bottomChrome.translationY = travel
         }
-        syncFloatingControls(animated = animated)
+        layoutEdgeToEdge()
         refreshCaptionsUi()
         TabManager.activeTab()?.let { scheduleIdlePreview(it, delayMs = 700L) }
     }
@@ -1977,7 +1941,7 @@ class MainActivity :
             browserDock.visibility = View.VISIBLE
             NexoMotion.slide(browserDock, 0f)
         }
-        syncFloatingControls(animated = true)
+        syncFloatingControls()
         refreshCaptionsUi()
     }
 
@@ -2153,6 +2117,7 @@ class MainActivity :
         }
         compactBackButton.visibility = if (!hideChrome && compact && !liquidChrome) View.VISIBLE else View.GONE
         bottomChrome.visibility = if (hideChrome) View.GONE else View.VISIBLE
+        topOverlay.visibility = if (hideChrome) View.GONE else View.VISIBLE
         topBar.visibility = if (hideChrome) View.GONE else View.VISIBLE
         privateBanner.visibility =
             if (!hideChrome && tab?.burnerId != null) View.VISIBLE else View.GONE
@@ -2192,6 +2157,7 @@ class MainActivity :
                         View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
                         View.SYSTEM_UI_FLAG_LAYOUT_STABLE
             } else {
+                window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_VISIBLE
                 ThemeManager.applyWindow(this)
             }
         }
@@ -2793,31 +2759,22 @@ class MainActivity :
             isInPictureInPictureMode,
             hint = display?.status == true,
             bottomObstruction = captionBottomObstruction(),
-            topObstruction = if (immersive) 0 else maxOf(safeTop, if (::topOverlay.isInitialized) topOverlay.height else 0)
+            topObstruction = if (immersive) safeTop else 0
         )
         // El aviso genérico caduca: volver a dibujar para retirarlo.
         captionView.removeCallbacks(captionHintExpiry)
         if (display?.status == true && LiveCaptions.statusExpires(session)) {
             captionView.postDelayed(captionHintExpiry, LiveCaptions.HINT_MS + 150L)
         }
-        syncFloatingControls(animated = false)
+        syncFloatingControls()
         fullscreenMediaOverlay?.refreshState()
     }
 
-    /** Parte del pie de la página tapada por el cromo flotante (la web fluye por detrás). */
+    /** El marco ya excluye las barras salvo en vídeo a pantalla completa. */
     private fun captionBottomObstruction(): Int {
-        // Reproductor Nexo: por encima de su barra de progreso cuando está visible.
-        if (nexoPlayerActive && !isInPictureInPictureMode) {
-            return fullscreenMediaOverlay?.bottomControlsInset()?.takeIf { it > 0 }?.plus(NexoUi.dp(this, 6f)) ?: 0
-        }
-        if (!::bottomChrome.isInitialized || bottomChrome.visibility != View.VISIBLE || immersive) return 0
-        val pageBottom = (browserFrame.layoutParams as? android.widget.FrameLayout.LayoutParams)?.bottomMargin ?: 0
-        val chrome = when {
-            chromeScrollHidden && liquidChrome -> safeBottom
-            dockScrollHidden && !liquidChrome -> (bottomChrome.height - browserDock.height).coerceAtLeast(safeBottom)
-            else -> bottomChrome.height
-        }
-        return (chrome - pageBottom).coerceAtLeast(0) + NexoUi.dp(this, 6f)
+        if (isInPictureInPictureMode || !immersive) return 0
+        val controls = if (nexoPlayerActive) fullscreenMediaOverlay?.bottomControlsInset() ?: 0 else 0
+        return maxOf(safeBottom, controls) + NexoUi.dp(this, 6f)
     }
 
     /** Píldora flotante Liquid Glass para abrir el video directamente en el Reproductor Nexo nativo. */
@@ -2860,10 +2817,10 @@ class MainActivity :
                 playerButton.alpha = 1f
                 playerButton.scaleX = 1f
                 playerButton.scaleY = 1f
-                syncFloatingControls(animated = false)
+                syncFloatingControls()
             }.start()
         }
-        syncFloatingControls(animated = false)
+        syncFloatingControls()
     }
 
     internal fun isNexoPlayerActive(): Boolean = nexoPlayerActive
@@ -2955,10 +2912,10 @@ class MainActivity :
                 miniPlayerButton.alpha = 1f
                 miniPlayerButton.scaleX = 1f
                 miniPlayerButton.scaleY = 1f
-                syncFloatingControls(animated = false)
+                syncFloatingControls()
             }.start()
         }
-        syncFloatingControls(animated = false)
+        syncFloatingControls()
     }
 
     internal fun startMiniPlayer(
@@ -3393,7 +3350,6 @@ class MainActivity :
             root.post {
                 if (!isFinishing && !isDestroyed) {
                     layoutEdgeToEdge()
-                    syncFloatingControls(animated = false)
                 }
             }
         }
@@ -3407,7 +3363,6 @@ class MainActivity :
             root.post {
                 if (!isFinishing && !isDestroyed) {
                     layoutEdgeToEdge()
-                    syncFloatingControls(animated = false)
                     webBackdrop?.markDirty()
                 }
             }

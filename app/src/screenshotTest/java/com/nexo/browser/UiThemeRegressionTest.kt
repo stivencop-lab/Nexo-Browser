@@ -111,6 +111,171 @@ class UiThemeRegressionTest {
         controller.pause().stop().destroy()
     }
 
+    @Test @Config(sdk = [29, 35]) fun webFitsBetweenRealControlsAndKeepsSystemSpaceWhenCollapsed() {
+        val controller = Robolectric.buildActivity(Activity::class.java).setup()
+        val a = controller.get()
+        val root = a.layoutInflater.inflate(R.layout.activity_main, null)
+        val frame = root.findViewById<PullRefreshLayout>(R.id.browserFrame)
+        val top = root.findViewById<View>(R.id.topOverlay)
+        val chrome = root.findViewById<View>(R.id.bottomChrome)
+        val dock = root.findViewById<View>(R.id.browserDock)
+        val status = NexoUi.dp(a, 38f)
+        val nav = NexoUi.dp(a, 48f)
+        fun layout(bottom: Int, hidden: Boolean = false, home: Boolean = false, fullscreen: Boolean = false) {
+            // Primero se mide el cromo, después se aplican sus medidas al viewport.
+            repeat(3) {
+                frame.fitBrowserViewport(top, chrome, status, bottom, home, hidden, fullscreen)
+                measure(root, 360)
+            }
+        }
+
+        for (mode in listOf(View.GONE, View.VISIBLE)) {
+            dock.visibility = mode
+            for (bottom in listOf(nav, NexoUi.dp(a, 290f), nav)) {
+                layout(bottom)
+                assertEquals(status, frame.top)
+                assertEquals(chrome.top, frame.bottom)
+                assertTrue(chrome.paddingBottom >= bottom)
+                assertTrue(frame.height > 0)
+            }
+        }
+        dock.visibility = View.GONE
+        layout(nav, hidden = true)
+        assertEquals(root.height - nav, frame.bottom)
+        root.findViewById<View>(R.id.findBar).visibility = View.VISIBLE
+        layout(nav)
+        assertEquals(top.bottom, frame.top)
+        assertTrue(frame.top > status)
+        layout(nav, home = true)
+        assertEquals(0, frame.top)
+        assertEquals(root.height, frame.bottom)
+        assertEquals(status, frame.topInsetPx)
+        layout(nav, fullscreen = true)
+        assertEquals(0, frame.top)
+        assertEquals(0, frame.topInsetPx)
+        assertEquals(root.height, frame.bottom)
+        controller.pause().stop().destroy()
+    }
+
+    @Test @Config(sdk = [29, 35]) fun suggestionsScrollWithoutPushingAddressBarBehindLandscapeKeyboard() {
+        val controller = Robolectric.buildActivity(Activity::class.java).setup()
+        val a = controller.get()
+        val root = a.layoutInflater.inflate(R.layout.activity_main, null)
+        val frame = root.findViewById<PullRefreshLayout>(R.id.browserFrame)
+        val top = root.findViewById<View>(R.id.topOverlay)
+        val chrome = root.findViewById<View>(R.id.bottomChrome)
+        val stage = root.findViewById<View>(R.id.chromeStage)
+        val panel = root.findViewById<ViewGroup>(R.id.omniboxSuggestions)
+        val scroll = MaxHeightScrollView(a, NexoUi.dp(a, 280f))
+        scroll.addView(View(a).apply { minimumHeight = NexoUi.dp(a, 460f) })
+        panel.addView(scroll, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        panel.visibility = View.VISIBLE
+        root.findViewById<View>(R.id.browserDock).visibility = View.GONE
+        val status = NexoUi.dp(a, 24f)
+        val ime = NexoUi.dp(a, 186f)
+        repeat(3) {
+            frame.fitBrowserViewport(top, chrome, status, ime, false, false, false)
+            measure(root, 740, 360)
+        }
+        assertTrue(chrome.top >= status)
+        assertTrue(scroll.height > 0 && scroll.canScrollVertically(1))
+        assertTrue(stage.height >= NexoUi.dp(a, 56f))
+        assertTrue(chrome.top + stage.bottom <= root.height - ime)
+        assertEquals(chrome.top + stage.top, frame.bottom)
+        controller.pause().stop().destroy()
+    }
+
+    @Test fun bottomSheetKeepsLastActionReachableWithKeyboardAndCutout() {
+        val controller = Robolectric.buildActivity(Activity::class.java).setup()
+        val a = controller.get()
+        val content = View(a).apply { minimumHeight = NexoUi.dp(a, 1200f) }
+        val dialog = NexoSheets.show(a, content)
+        val scroll = content.parent as View
+        val sheet = scroll.parent as View
+        val insets = WindowInsetsCompat.Builder()
+            .setInsets(WindowInsetsCompat.Type.systemBars(), Insets.of(0, 48, 0, 96))
+            .setInsets(WindowInsetsCompat.Type.displayCutout(), Insets.of(60, 72, 0, 0))
+            .setInsets(WindowInsetsCompat.Type.ime(), Insets.of(0, 0, 0, 530)).build()
+        repeat(2) { ViewCompat.dispatchApplyWindowInsets(sheet, insets) }
+        measure(sheet, 360)
+        assertEquals(60, sheet.paddingLeft)
+        assertEquals(72 + NexoUi.dp(a, 10f), sheet.paddingTop)
+        assertEquals(530 + NexoUi.dp(a, 16f), sheet.paddingBottom)
+        assertTrue(scroll.bottom <= sheet.height - sheet.paddingBottom)
+        assertTrue(scroll.height > 0 && scroll.canScrollVertically(1))
+        scroll.scrollTo(0, content.height)
+        assertEquals(content.height, scroll.scrollY + scroll.height)
+        dialog.dismiss()
+        controller.pause().stop().destroy()
+    }
+
+    @Test fun tabListEndsAboveUndoAndKeyboardEvenAfterRotation() {
+        val controller = Robolectric.buildActivity(Activity::class.java).setup()
+        val a = controller.get()
+        TabSwitcher.show(a) {}
+        val dialog = org.robolectric.shadows.ShadowDialog.getLatestDialog()
+        val root = dialog.window!!.decorView.findViewById<ViewGroup>(android.R.id.content).getChildAt(0) as ViewGroup
+        fun views(parent: ViewGroup): Sequence<View> = sequence {
+            for (i in 0 until parent.childCount) {
+                val child = parent.getChildAt(i)
+                yield(child)
+                if (child is ViewGroup) yieldAll(views(child))
+            }
+        }
+        val grid = views(root).filterIsInstance<androidx.recyclerview.widget.RecyclerView>().first()
+        val undo = views(root).filterIsInstance<android.widget.TextView>().first { it.text == "Deshacer" }
+        val add = views(root).first { it.contentDescription == "Abrir una nueva pestaña" }
+        fun bounds(view: View) = android.graphics.Rect().also {
+            view.getDrawingRect(it)
+            root.offsetDescendantRectToMyCoords(view, it)
+        }
+        fun layout(width: Int, height: Int, keyboard: Int) {
+            val insets = WindowInsetsCompat.Builder()
+                .setInsets(WindowInsetsCompat.Type.systemBars(), Insets.of(0, 48, 0, 96))
+                .setInsets(WindowInsetsCompat.Type.ime(), Insets.of(0, 0, 0, keyboard)).build()
+            ViewCompat.dispatchApplyWindowInsets(root, insets)
+            repeat(2) { measure(root, width, height) }
+        }
+        layout(360, 800, 0)
+        val initialHeight = grid.height
+        (undo.parent as View).visibility = View.VISIBLE
+        layout(360, 800, 480)
+        assertTrue(grid.height in 1 until initialHeight)
+        assertTrue(bounds(grid).bottom <= bounds(undo).top)
+        assertTrue(bounds(add).bottom <= root.height - 480)
+        views(root).first { it.contentDescription == "Buscar pestañas" }.performClick()
+        layout(740, 360, 380)
+        assertTrue("La búsqueda debe dejar espacio a las pestañas al girar", grid.height > 0)
+        assertTrue(bounds(grid).bottom <= root.height - 380)
+        layout(740, 360, 0)
+        assertTrue(add.isShown)
+        assertTrue(bounds(add).bottom <= root.height - 96)
+        dialog.dismiss()
+        controller.pause().stop().destroy()
+    }
+
+    @Test fun adaptiveSheetKeepsComposerAboveKeyboardInShortWindow() {
+        val controller = Robolectric.buildActivity(Activity::class.java).setup()
+        val a = controller.get()
+        fun block(dp: Float) = android.widget.TextView(a).apply { minimumHeight = NexoUi.dp(a, dp) }
+        val header = block(48f)
+        val footer = block(56f)
+        val (dialog, scroll) = NexoSheets.showFixed(a, header, block(600f), footer)
+        val sheet = scroll.parent as View
+        val insets = WindowInsetsCompat.Builder()
+            .setInsets(WindowInsetsCompat.Type.systemBars(), Insets.of(0, 48, 0, 96))
+            .setInsets(WindowInsetsCompat.Type.ime(), Insets.of(0, 0, 0, 328)).build()
+        ViewCompat.dispatchApplyWindowInsets(sheet, insets)
+        measure(sheet, 640, 360)
+        assertTrue(header.top >= 48)
+        assertTrue("El cuerpo debe seguir siendo desplazable", scroll.height > 0 && scroll.canScrollVertically(1))
+        assertTrue(scroll.bottom <= footer.top)
+        assertEquals(NexoUi.dp(a, 56f), footer.height)
+        assertTrue(footer.bottom <= sheet.height - 328)
+        dialog.dismiss()
+        controller.pause().stop().destroy()
+    }
+
     @Test fun tabletColumnAndSheetHaveBoundedWidths() {
         RuntimeEnvironment.setQualifiers("w1000dp-h900dp-xhdpi")
         val controller = Robolectric.buildActivity(Activity::class.java).setup()

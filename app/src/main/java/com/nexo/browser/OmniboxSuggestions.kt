@@ -9,7 +9,6 @@ import android.view.Gravity
 import android.view.View
 import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.ScrollView
 import android.widget.TextView
 import java.util.concurrent.Executors
 
@@ -185,15 +184,12 @@ class OmniboxSuggestions(
             if (index > 0) listContainer.addView(NexoUi.divider(activity, horizontalMarginDp = 16f))
             listContainer.addView(row(item))
         }
-        if (rows.size > 5) {
-            val scroll = ScrollView(activity).apply {
-                isVerticalScrollBarEnabled = false
-                addView(listContainer)
-            }
-            panel.addView(scroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, NexoUi.dp(activity, 280f)))
-        } else {
-            panel.addView(listContainer, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        // Incluso dos filas pueden necesitar desplazamiento en horizontal con el teclado abierto.
+        val scroll = MaxHeightScrollView(activity, NexoUi.dp(activity, 280f)).apply {
+            isVerticalScrollBarEnabled = false
+            addView(listContainer)
         }
+        panel.addView(scroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         panel.visibility = View.VISIBLE
     }
 

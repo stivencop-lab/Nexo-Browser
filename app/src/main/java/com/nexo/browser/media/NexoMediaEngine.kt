@@ -26,8 +26,6 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.graphics.ColorUtils
-import androidx.core.view.ViewCompat
-import androidx.core.view.WindowInsetsCompat
 import com.nexo.browser.BrowserMediaController
 import com.nexo.browser.LiveCaptions
 import com.nexo.browser.MediaNotificationLayout
@@ -604,8 +602,13 @@ object NexoMediaEngine {
         // Insets seguros (recortes de pantalla / barras del sistema en horizontal y vertical).
         private var safeTop = 0
         private var safeBottom = 0
-        private var safeLeft = 0
-        private var safeRight = 0
+
+        // MainActivity consume los insets y ya protege ambos laterales del contenedor.
+        fun setVerticalInsets(top: Int, bottom: Int) {
+            safeTop = top
+            safeBottom = bottom
+            if (overlayRoot != null) applySafeInsets()
+        }
 
         private val tmpRootLoc = IntArray(2)
         private val tmpViewLoc = IntArray(2)
@@ -1238,16 +1241,6 @@ object NexoMediaEngine {
             webFitBtn = wFitBtn
             webSpeedBtn = wSpeedBtn
 
-            // Respetar recortes de cámara y gestos del sistema tanto en vertical como en horizontal.
-            ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
-                val bars = insets.getInsets(WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.systemBars())
-                safeTop = bars.top
-                safeBottom = bars.bottom
-                safeLeft = bars.left
-                safeRight = bars.right
-                applySafeInsets()
-                insets
-            }
             root.addOnLayoutChangeListener { _, l, t, r, b, oldL, oldT, oldR, oldB ->
                 if ((r - l) != (oldR - oldL) || (b - t) != (oldB - oldT)) {
                     applySafeInsets()
@@ -1263,7 +1256,6 @@ object NexoMediaEngine {
                 insertIdx,
                 ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
             )
-            ViewCompat.requestApplyInsets(root)
             applySafeInsets()
             hostContainer.touchFilter = { event, passThrough -> onTouch(event, passThrough) }
             addListener(mediaListener)
@@ -1278,17 +1270,16 @@ object NexoMediaEngine {
         }
 
         private fun applySafeInsets() {
-            val padSideL = maxOf(dp(14f), safeLeft + dp(8f))
-            val padSideR = maxOf(dp(14f), safeRight + dp(8f))
+            val padSide = dp(14f)
             val padTop = maxOf(dp(14f), safeTop + dp(8f))
             val padBottom = maxOf(dp(14f), safeBottom + dp(8f))
 
-            topCinemaBar?.setPadding(padSideL, padTop, padSideR, dp(8f))
-            bottomCinemaBar?.setPadding(padSideL, dp(6f), padSideR, padBottom)
+            topCinemaBar?.setPadding(padSide, padTop, padSide, dp(8f))
+            bottomCinemaBar?.setPadding(padSide, dp(6f), padSide, padBottom)
             (webBarScroll?.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
                 lp.topMargin = padTop
-                lp.marginStart = padSideL
-                lp.marginEnd = padSideR
+                lp.marginStart = padSide
+                lp.marginEnd = padSide
                 webBarScroll?.layoutParams = lp
             }
         }

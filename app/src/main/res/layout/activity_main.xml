@@ -9,7 +9,7 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent">
 
-    <!-- Lienzo web full-bleed: la página fluye detrás del cromo inferior de cristal. -->
+    <!-- La web respeta las barras. Inicio y vídeo gestionan su propio espacio. -->
     <com.nexo.browser.PullRefreshLayout
         android:id="@+id/browserFrame"
         android:layout_width="match_parent"
@@ -349,7 +349,8 @@
         <LinearLayout
             android:id="@+id/omniboxSuggestions"
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
+            android:layout_height="0dp"
+            android:layout_weight="1"
             android:layout_marginStart="12dp"
             android:layout_marginEnd="12dp"
             android:layout_marginBottom="8dp"

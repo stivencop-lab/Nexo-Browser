@@ -142,19 +142,22 @@ object NexoSheets {
         sheet.dimWindow = dialog.window
         sheet.onDismiss = { if (dialog.isShowing) runCatching { dialog.dismiss() } }
 
+        var reservedHeight = 0
+        fun resizeScroll(hostHeight: Int) {
+            val height = hostHeight.takeIf { it > 0 } ?: activity.resources.displayMetrics.heightPixels
+            val available = height - reservedHeight - dp(activity, 64f)
+            scroll.limitHeight(available.coerceAtLeast(0))
+        }
         dialog.setContentView(sheet)
         ViewCompat.setOnApplyWindowInsetsListener(sheet) { _, insets ->
             val safe = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
             val bottom = maxOf(safe.bottom, insets.getInsets(WindowInsetsCompat.Type.ime()).bottom)
-            sheet.setPadding(safe.left, dp(activity, 10f), safe.right, dp(activity, 16f) + bottom)
-            val available = activity.window.decorView.height - safe.top - bottom - dp(activity, 64f)
-            if (available > 0) scroll.limitHeight(available)
+            sheet.setPadding(safe.left, safe.top + dp(activity, 10f), safe.right, dp(activity, 16f) + bottom)
+            reservedHeight = safe.top + bottom
+            resizeScroll(activity.window.decorView.height)
             WindowInsetsCompat.CONSUMED
         }
-        configureAndShow(activity, dialog, sheet, p, onHostResize = { _, _ ->
-            val available = activity.window.decorView.height - dp(activity, 96f)
-            if (available > 0) scroll.limitHeight(available)
-        })
+        configureAndShow(activity, dialog, sheet, p, onHostResize = { _, height -> resizeScroll(height) })
         return dialog
     }
 
@@ -240,7 +243,7 @@ object NexoSheets {
         var lastBottom = 0
         var heightAnimator: android.animation.ValueAnimator? = null
 
-        val screenH = activity.resources.displayMetrics.heightPixels.coerceAtLeast(dp(activity, 520f))
+        val screenH = activity.resources.displayMetrics.heightPixels
         val initialBodyPx = ((screenH * activeRatio).toInt() - dp(activity, 150f)).coerceAtLeast(dp(activity, 200f))
 
         val sheet = DragDismissLayout(activity).apply {
@@ -265,9 +268,9 @@ object NexoSheets {
 
         fun computeTargetBodyHeight(ratio: Float): Int {
             val decorH = activity.window.decorView.height.takeIf { it > 0 } ?: screenH
-            val usable = (decorH - lastSafeTop - lastBottom).coerceAtLeast(dp(activity, 320f))
+            val usable = (decorH - lastSafeTop - lastBottom).coerceAtLeast(0)
             val chromeAllowance = dp(activity, if (footerView != null) 168f else 108f)
-            return ((usable * ratio).toInt() - chromeAllowance).coerceAtLeast(dp(activity, 150f))
+            return ((usable * ratio).toInt() - chromeAllowance).coerceAtLeast(dp(activity, 150f)).coerceAtMost(usable)
         }
 
         var activeSpring: androidx.dynamicanimation.animation.SpringAnimation? = null
@@ -435,9 +438,9 @@ object NexoSheets {
             val ime = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
             lastSafeTop = safe.top
             lastBottom = maxOf(safe.bottom, ime)
-            sheet.setPadding(safe.left, dp(activity, 10f), safe.right, dp(activity, 8f) + lastBottom)
-            drawerContainerRef?.setPadding(safe.left, dp(activity, 10f), 0, dp(activity, 8f) + lastBottom)
-            scroll.limitHeight(computeTargetBodyHeight(activeRatio), exact = true)
+            sheet.setPadding(safe.left, safe.top + dp(activity, 10f), safe.right, dp(activity, 8f) + lastBottom)
+            drawerContainerRef?.setPadding(safe.left, safe.top + dp(activity, 10f), 0, dp(activity, 8f) + lastBottom)
+            applyRatio(activeRatio, false)
             WindowInsetsCompat.CONSUMED
         }
         configureAndShow(activity, dialog, sheet, p, insetsRoot = contentRoot, onHostResize = { newSheetWidth, _ ->
@@ -450,7 +453,7 @@ object NexoSheets {
                     if (!drawerOpen) dc.translationX = -nextDrawerW.toFloat()
                 }
             }
-            scroll.limitHeight(computeTargetBodyHeight(activeRatio), exact = true)
+            applyRatio(activeRatio, false)
         })
         scroll.limitHeight(computeTargetBodyHeight(activeRatio), exact = true)
         return AdaptiveSheetHandle(dialog, scroll, sheet, ::applyRatio, drawerControlFn, { drawerOpen })
@@ -755,7 +758,7 @@ object NexoSheets {
 }
 
 /** ScrollView con altura máxima o fija animable para hojas adaptables de 3 estados. */
-private class MaxHeightScrollView(context: android.content.Context, private var maxHeight: Int) : ScrollView(context) {
+internal class MaxHeightScrollView(context: android.content.Context, private var maxHeight: Int) : ScrollView(context) {
     private var exactMode: Boolean = false
     fun currentMaxHeight(): Int = maxHeight
     fun limitHeight(value: Int, exact: Boolean = false) {
@@ -767,7 +770,9 @@ private class MaxHeightScrollView(context: android.content.Context, private var 
     }
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val size = View.MeasureSpec.getSize(heightMeasureSpec)
-        val limit = if (size > 0) minOf(size, maxHeight) else maxHeight
+        // EXACTLY 0 es válido si el teclado deja espacio solo para las acciones fijas.
+        val limit = if (View.MeasureSpec.getMode(heightMeasureSpec) == View.MeasureSpec.UNSPECIFIED) maxHeight
+            else minOf(size, maxHeight)
         val mode = if (exactMode) View.MeasureSpec.EXACTLY else View.MeasureSpec.AT_MOST
         super.onMeasure(widthMeasureSpec, View.MeasureSpec.makeMeasureSpec(limit, mode))
     }

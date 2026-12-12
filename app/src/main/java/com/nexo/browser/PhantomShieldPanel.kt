@@ -215,7 +215,7 @@ object PhantomShieldPanel {
         androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(sheet) { _, insets ->
             val safe = insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.systemBars() or androidx.core.view.WindowInsetsCompat.Type.displayCutout())
             val bottom = maxOf(safe.bottom, insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.ime()).bottom)
-            sheet.setPadding(safe.left, 0, safe.right, bottom)
+            sheet.setPadding(safe.left, safe.top, safe.right, bottom)
             androidx.core.view.WindowInsetsCompat.CONSUMED
         }
         val hostDecor = activity.window.decorView
@@ -255,6 +255,8 @@ object PhantomShieldPanel {
             setLayout(sheetWidth, sheetHeight)
             setGravity(Gravity.BOTTOM)
             androidx.core.view.WindowCompat.setDecorFitsSystemWindows(this, false)
+            @Suppress("DEPRECATION")
+            setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
             addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
             setDimAmount(0.45f)

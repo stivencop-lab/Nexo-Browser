@@ -2,7 +2,7 @@
 
 Cambios visibles de cada versión de Nexo Browser. Los APK firmados y sus sumas SHA-256 están en [Releases](https://github.com/stivencop-lab/Nexo-Browser/releases).
 
-## [0.40.7] · 2026-12-07
+## [0.40.7] · 2026-12-12
 
 `versionCode 87` · Chromium 158 · Cefrium 0.23.0
 
@@ -28,6 +28,8 @@ Cambios visibles de cada versión de Nexo Browser. Los APK firmados y sus sumas 
 
 ### Interfaz y accesibilidad
 
+- **Controles visibles junto a las barras de Android.** La página web deja espacio para la barra de estado, la navegación del teléfono y los controles de Nexo. El lector y el reproductor respetan los recortes de la pantalla.
+- **Menús y teclado.** Las sugerencias y los menús largos permiten desplazarse hasta la última opción. Se corrige un fallo que podía dejar sin espacio la lista de pestañas al girar el teléfono con el teclado abierto.
 - **Áreas táctiles de 48 dp y pantalla dividida.** Se amplían los objetivos táctiles clave al estándar de 48 dp, se completan etiquetas de accesibilidad y se mejora el comportamiento de paneles y vistas al girar o usar pantalla dividida.
 
 ## [0.40.6] · 2026-12-06

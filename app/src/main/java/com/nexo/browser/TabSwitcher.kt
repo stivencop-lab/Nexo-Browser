@@ -65,10 +65,26 @@ object TabSwitcher {
         var onlyDuplicates = false
         var viewMode = TabProModel.ViewMode.fromId(BrowserPrefs.tabViewMode(activity))
 
-        // Deck espacial: columna de contenido + barra inferior flotante de cristal superpuesta.
-        val frame = FrameLayout(activity).apply { setBackgroundColor(p.background) }
-        val root = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
-        frame.addView(root, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        val groupBar = FrameLayout(activity)
+        val bottomDock = LinearLayout(activity)
+        val undoBar = LinearLayout(activity)
+        var keyboardVisible = false
+        val root = object : LinearLayout(activity) {
+            init {
+                orientation = VERTICAL
+                setBackgroundColor(p.background)
+            }
+
+            override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                // Usar el alto entrante: tras girar, height aún pertenece a la orientación anterior.
+                val available = MeasureSpec.getSize(heightMeasureSpec) - paddingTop - paddingBottom
+                val undoVisible = undoBar.visibility == View.VISIBLE
+                val compact = (keyboardVisible || undoVisible) && available < dp(activity, 300f)
+                groupBar.visibility = if (compact) View.GONE else View.VISIBLE
+                bottomDock.visibility = if (keyboardVisible && available < dp(activity, 240f)) View.GONE else View.VISIBLE
+                super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+            }
+        }
 
         lateinit var refresh: () -> Unit
 
@@ -145,16 +161,24 @@ object TabSwitcher {
                 searchInput.requestFocus()
                 (activity.getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager)
                     .showSoftInput(searchInput, 0)
-            } else searchInput.setText("")
+            } else {
+                searchInput.clearFocus()
+                dialog.window?.let { WindowCompat.getInsetsController(it, searchInput).hide(WindowInsetsCompat.Type.ime()) }
+                searchInput.setText("")
+            }
         }
 
-        val groupBar = FrameLayout(activity)
         root.addView(groupBar, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
         ).apply { bottomMargin = dp(activity, 2f) })
 
         // ==================== CUADRÍCULA / COMPACTA / LISTA ====================
-        val emptyContainer = FrameLayout(activity).apply { visibility = View.GONE }
+        val emptyContainer = FrameLayout(activity)
+        val emptyScroll = android.widget.ScrollView(activity).apply {
+            visibility = View.GONE
+            isFillViewport = true
+            addView(emptyContainer)
+        }
         val metrics = activity.resources.displayMetrics
         val widthDp = metrics.widthPixels / metrics.density
         val gridColumns = when {
@@ -165,7 +189,7 @@ object TabSwitcher {
         val layoutManager = GridLayoutManager(activity, if (viewMode == TabProModel.ViewMode.LIST) 1 else gridColumns)
         val grid = RecyclerView(activity).apply {
             this.layoutManager = layoutManager
-            setPadding(dp(activity, 11f), dp(activity, 4f), dp(activity, 11f), dp(activity, 112f))
+            setPadding(dp(activity, 11f), dp(activity, 4f), dp(activity, 11f), dp(activity, 4f))
             clipToPadding = false
             isVerticalScrollBarEnabled = false
             overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
@@ -179,7 +203,7 @@ object TabSwitcher {
         }
         val body = FrameLayout(activity).apply {
             addView(grid)
-            addView(emptyContainer)
+            addView(emptyScroll)
         }
         root.addView(body, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
 
@@ -255,7 +279,7 @@ object TabSwitcher {
             background = ThemeManager.ripple(activity, null, 14f)
             isClickable = true
         }
-        val undoBar = LinearLayout(activity).apply {
+        undoBar.apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             minimumHeight = dp(activity, 48f)
@@ -281,7 +305,7 @@ object TabSwitcher {
                 TabManager.activeTab()?.let { TabManager.moveToGroup(it.id, selectedGroup) }
             }
         }
-        val bottomDock = LinearLayout(activity).apply {
+        bottomDock.apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(activity, 16f), 0, dp(activity, 16f), dp(activity, 12f))
             clipChildren = false
@@ -297,7 +321,8 @@ object TabSwitcher {
             addView(segments, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             addView(newTabBtn, LinearLayout.LayoutParams(dp(activity, 58f), dp(activity, 58f)).apply { marginStart = dp(activity, 10f) })
         })
-        frame.addView(bottomDock, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
+        // El cuerpo con peso cede el alto real del dock, incluido «Deshacer».
+        root.addView(bottomDock, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
         val hideUndo = Runnable { undoBar.visibility = View.GONE }
 
@@ -521,9 +546,9 @@ object TabSwitcher {
                     ctaLabel as String,
                     ctaAction as () -> Unit
                 ), FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
-                emptyContainer.visibility = View.VISIBLE
+                emptyScroll.visibility = View.VISIBLE
             } else {
-                emptyContainer.visibility = View.GONE
+                emptyScroll.visibility = View.GONE
             }
 
             normalSeg.text = "Pestañas"
@@ -563,11 +588,13 @@ object TabSwitcher {
         refresh()
         adapter.items.indexOfFirst { it.id == TabManager.activeTab()?.id }.takeIf { it > 0 }?.let { grid.scrollToPosition(it) }
 
-        dialog.setContentView(frame)
+        dialog.setContentView(root)
         dialog.window?.apply {
             setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
             setBackgroundDrawable(ColorDrawable(p.background))
             WindowCompat.setDecorFitsSystemWindows(this, false)
+            @Suppress("DEPRECATION")
+            setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
             statusBarColor = Color.TRANSPARENT
             navigationBarColor = Color.TRANSPARENT
             WindowCompat.getInsetsController(this, decorView).apply {
@@ -576,15 +603,15 @@ object TabSwitcher {
             }
             setWindowAnimations(android.R.style.Animation_Activity)
         }
-        ViewCompat.setOnApplyWindowInsetsListener(frame) { _, insets ->
+        ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
             val safe = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
             val ime = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
-            root.setPadding(safe.left, safe.top, safe.right, 0)
-            bottomDock.setPadding(safe.left + dp(activity, 16f), 0, safe.right + dp(activity, 16f), maxOf(safe.bottom, ime) + dp(activity, 12f))
-            insets
+            keyboardVisible = ime > 0
+            root.setPadding(safe.left, safe.top, safe.right, maxOf(safe.bottom, ime))
+            WindowInsetsCompat.CONSUMED
         }
         dialog.show()
-        ViewCompat.requestApplyInsets(frame)
+        ViewCompat.requestApplyInsets(root)
     }
 
     private fun moveSheet(activity: Activity, tab: BrowserTab, done: () -> Unit) {

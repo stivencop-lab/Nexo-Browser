@@ -77,6 +77,7 @@ Android solo actualiza encima si el APK tiene el mismo paquete (`com.nexo.browse
 
 ## Novedades en v0.40.7
 
+- **Más espacio para los controles.** Las páginas respetan las barras de Android. Los menús, las sugerencias y la lista de pestañas se adaptan al teclado y a la rotación del teléfono.
 - **Agente Nexo AI multipaso en sitios reales.** Pedirle a Nexo AI que busque una canción o vídeo en YouTube y lo reproduzca ahora abre la búsqueda directamente dentro de YouTube, lee los resultados reales de la página (incluyendo Shadow DOM), pulsa el vídeo adecuado y controla la reproducción, además de permitir ajustar volumen y tema.
 - **Más seguridad y privacidad.** La clave de IA de PhantomShield pasa a Android Keystore con migración automática; se refuerzan el aislamiento de pestañas privadas y Burner, la protección anti-SSRF y las validaciones del puente JavaScript y extensiones NXR.
 - **PhantomShield más compatible.** Excepciones transparentes para pagos 3-D Secure, listas de filtros sincronizadas por categoría activa (incluidos selectores de molestias) y motor de red optimizado.

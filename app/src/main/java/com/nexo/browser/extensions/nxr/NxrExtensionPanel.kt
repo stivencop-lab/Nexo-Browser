@@ -269,7 +269,7 @@ object NxrExtensionPanel {
             val safe = insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.systemBars() or androidx.core.view.WindowInsetsCompat.Type.displayCutout())
             val bottom = maxOf(safe.bottom, insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.ime()).bottom)
             val touchPadding = dp(8f)
-            sheet.setPadding(safe.left + touchPadding, 0, safe.right + touchPadding, bottom + touchPadding)
+            sheet.setPadding(safe.left + touchPadding, safe.top, safe.right + touchPadding, bottom + touchPadding)
             androidx.core.view.WindowInsetsCompat.CONSUMED
         }
         val hostDecor = activity.window.decorView
@@ -308,6 +308,8 @@ object NxrExtensionPanel {
             setLayout(sheetWidth, sheetHeight)
             setGravity(Gravity.BOTTOM)
             androidx.core.view.WindowCompat.setDecorFitsSystemWindows(this, false)
+            @Suppress("DEPRECATION")
+            setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
             addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
             setDimAmount(0.45f)

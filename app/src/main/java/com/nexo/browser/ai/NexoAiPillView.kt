@@ -56,7 +56,6 @@ class NexoAiPillView @JvmOverloads constructor(
     private var suppressed = false
     private var compactMode = false
     private var agentLiveActive = false
-    private var restingOffsetY = 0f
     private var lastSnapshot: NexoAiModels.ControllerSnapshot? = null
     private var webBackdrop: NexoGlassBackdrop? = null
     private var backdropSource: View? = null
@@ -132,17 +131,6 @@ class NexoAiPillView @JvmOverloads constructor(
         if (compactMode == compact) return
         compactMode = compact
         applyCompactLayout()
-    }
-
-    /** Desplazamiento vertical coordinado con el plegado de la barra inferior. */
-    fun setChromeOffsetY(offsetY: Float, animated: Boolean = true) {
-        restingOffsetY = offsetY
-        if (!currentlyVisible || visibility != VISIBLE) return
-        if (animated) {
-            NexoMotion.spring(this, DynamicAnimation.TRANSLATION_Y, restingOffsetY)
-        } else {
-            translationY = restingOffsetY
-        }
     }
 
     private fun applyCompactLayout() {
@@ -229,11 +217,11 @@ class NexoAiPillView @JvmOverloads constructor(
         currentlyVisible = true
         visibility = VISIBLE
         alpha = 0f
-        translationY = restingOffsetY + 14f * resources.displayMetrics.density
+        translationY = 14f * resources.displayMetrics.density
         scaleX = 0.92f
         scaleY = 0.92f
         NexoMotion.spring(this, DynamicAnimation.ALPHA, if (compactMode) 0.90f else 1f)
-        NexoMotion.spring(this, DynamicAnimation.TRANSLATION_Y, restingOffsetY)
+        NexoMotion.spring(this, DynamicAnimation.TRANSLATION_Y, 0f)
         NexoMotion.spring(this, DynamicAnimation.SCALE_X, 1f)
         NexoMotion.spring(this, DynamicAnimation.SCALE_Y, 1f)
     }
@@ -243,7 +231,7 @@ class NexoAiPillView @JvmOverloads constructor(
         currentlyVisible = false
         bars.running = false
         aperture.setBreathing(false)
-        NexoMotion.spring(this, DynamicAnimation.TRANSLATION_Y, restingOffsetY + 12f * resources.displayMetrics.density)
+        NexoMotion.spring(this, DynamicAnimation.TRANSLATION_Y, 12f * resources.displayMetrics.density)
         NexoMotion.spring(this, DynamicAnimation.ALPHA, 0f) {
             if (!currentlyVisible) visibility = GONE
         }
