@@ -2,6 +2,23 @@
 
 Cambios visibles de cada versión de Nexo Browser. Los APK firmados y sus sumas SHA-256 están en [Releases](https://github.com/stivencop-lab/Nexo-Browser/releases).
 
+## [0.40.8] · 2026-12-15
+
+`versionCode 88` · Chromium 158 · Cefrium 0.23.0
+
+### Inicio y Nexo AI
+
+- Los accesos a Nexo AI e Historial se pueden ocultar desde Personalizar. Se apilan con texto grande y no aparecen en las pestañas privadas.
+- Desde Inicio, las sugerencias para redactar, traducir, explicar y planificar preparan un borrador editable. Se conserva el texto que ya hayas escrito.
+- Con una página abierta, la configuración y las acciones principales aparecen al principio del chat. Nuevo chat vuelve a la conversación desde Ajustes o Comparar.
+- Puedes releer mensajes mientras llega una respuesta sin que el chat te desplace al final.
+
+### PhantomShield
+
+- El panel se divide en Resumen, Filtros e IA. El gráfico muestra los bloqueos de la pestaña por categoría y la lista de actividad conserva el foco cuando cambian los contadores.
+- La sección de IA muestra si aún no hay análisis, respeta las exclusiones del dominio principal y comprueba si hay un proveedor de respaldo cuando falta la clave principal.
+- El panel comprueba el resultado de los cambios de excepciones y de la restauración de elementos ocultos antes de confirmar que se aplicaron.
+
 ## [0.40.7] · 2026-12-12
 
 `versionCode 87` · Chromium 158 · Cefrium 0.23.0
@@ -151,6 +168,7 @@ Cambios visibles de cada versión de Nexo Browser. Los APK firmados y sus sumas 
 
 Las notas de versiones anteriores están en cada [release de GitHub](https://github.com/stivencop-lab/Nexo-Browser/releases) y en la documentación histórica: [v0.29.0](docs/VERSION-0.29.0.md), [v0.28.0](docs/VERSION-0.28.0.md) y las [auditorías](docs/README.md#historial).
 
+[0.40.8]: https://github.com/stivencop-lab/Nexo-Browser/releases/tag/v0.40.8
 [0.40.7]: https://github.com/stivencop-lab/Nexo-Browser/releases/tag/v0.40.7
 [0.40.6]: https://github.com/stivencop-lab/Nexo-Browser/releases/tag/v0.40.6
 [0.40.5]: https://github.com/stivencop-lab/Nexo-Browser/releases/tag/v0.40.5

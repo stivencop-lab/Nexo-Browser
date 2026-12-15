@@ -14,7 +14,7 @@
 
 <br /><br />
 
-<a href="#descargar"><img src="https://img.shields.io/badge/Descargar%20para%20Android-v0.40.7-2563EB?style=for-the-badge&logo=android&logoColor=white&labelColor=1F232E" alt="Descargar Nexo Browser v0.40.7 para Android" /></a>
+<a href="#descargar"><img src="https://img.shields.io/badge/Descargar%20para%20Android-v0.40.8-2563EB?style=for-the-badge&logo=android&logoColor=white&labelColor=1F232E" alt="Descargar Nexo Browser v0.40.8 para Android" /></a>
 
 <br /><br />
 
@@ -43,14 +43,14 @@ Sin Google Play Services, sin analítica, sin cuentas.
 
 ## Descargar
 
-**Nexo Browser v0.40.7** · Android 10 o posterior · teléfonos ARM
+**Nexo Browser v0.40.8** · Android 10 o posterior · teléfonos ARM
 
 | Tu teléfono | APK firmado | Tamaño aprox. |
 | --- | --- | ---: |
-| **64 bits**: casi todos los teléfonos actuales | [Nexo-v0.40.7-arm64-v8a.apk](https://github.com/stivencop-lab/Nexo-Browser/releases/download/v0.40.7/Nexo-v0.40.7-arm64-v8a.apk) | 112 MiB |
-| **32 bits**: teléfonos antiguos o de gama de entrada | [Nexo-v0.40.7-armeabi-v7a.apk](https://github.com/stivencop-lab/Nexo-Browser/releases/download/v0.40.7/Nexo-v0.40.7-armeabi-v7a.apk) | 84 MiB |
+| **64 bits**: casi todos los teléfonos actuales | [Nexo-v0.40.8-arm64-v8a.apk](https://github.com/stivencop-lab/Nexo-Browser/releases/download/v0.40.8/Nexo-v0.40.8-arm64-v8a.apk) | 112 MiB |
+| **32 bits**: teléfonos antiguos o de gama de entrada | [Nexo-v0.40.8-armeabi-v7a.apk](https://github.com/stivencop-lab/Nexo-Browser/releases/download/v0.40.8/Nexo-v0.40.8-armeabi-v7a.apk) | 84 MiB |
 
-[Notas de la versión](https://github.com/stivencop-lab/Nexo-Browser/releases/tag/v0.40.7) · [SHA256SUMS.txt](https://github.com/stivencop-lab/Nexo-Browser/releases/download/v0.40.7/SHA256SUMS.txt) · [Todas las versiones](https://github.com/stivencop-lab/Nexo-Browser/releases)
+[Notas de la versión](https://github.com/stivencop-lab/Nexo-Browser/releases/tag/v0.40.8) · [SHA256SUMS.txt](https://github.com/stivencop-lab/Nexo-Browser/releases/download/v0.40.8/SHA256SUMS.txt) · [Todas las versiones](https://github.com/stivencop-lab/Nexo-Browser/releases)
 
 - **¿No sabes cuál elegir?** Descarga el de 64 bits. Si Android dice que la app no es compatible con tu teléfono, usa el de 32 bits.
 - **Primera instalación.** Android te pedirá permitir la instalación desde el navegador o el gestor de archivos que abra el APK.
@@ -75,16 +75,11 @@ Android solo actualiza encima si el APK tiene el mismo paquete (`com.nexo.browse
 
 </details>
 
-## Novedades en v0.40.7
+## Novedades en v0.40.8
 
-- **Más espacio para los controles.** Las páginas respetan las barras de Android. Los menús, las sugerencias y la lista de pestañas se adaptan al teclado y a la rotación del teléfono.
-- **Agente Nexo AI multipaso en sitios reales.** Pedirle a Nexo AI que busque una canción o vídeo en YouTube y lo reproduzca ahora abre la búsqueda directamente dentro de YouTube, lee los resultados reales de la página (incluyendo Shadow DOM), pulsa el vídeo adecuado y controla la reproducción, además de permitir ajustar volumen y tema.
-- **Más seguridad y privacidad.** La clave de IA de PhantomShield pasa a Android Keystore con migración automática; se refuerzan el aislamiento de pestañas privadas y Burner, la protección anti-SSRF y las validaciones del puente JavaScript y extensiones NXR.
-- **PhantomShield más compatible.** Excepciones transparentes para pagos 3-D Secure, listas de filtros sincronizadas por categoría activa (incluidos selectores de molestias) y motor de red optimizado.
-- **Rendimiento y estabilidad.** Menos trabajo en el hilo principal, ciclo de vida de pestañas más sólido en Cefrium 0.23.0, cierre masivo de pestañas más fluido y retirada de dependencias sin uso (~281 KB menos por APK).
-- **Accesibilidad y ergonomía.** Objetivos táctiles de 48 dp, etiquetas revisadas y mejor adaptación de paneles al girar la pantalla o usar pantalla dividida.
-
-La v0.40.6 trajo Cefrium 0.23.0, barra inferior que se desliza al desplazar, mejoras en el Reproductor Nexo y mayor compatibilidad con extensiones de escritorio.
+- **Inicio personalizable.** Abre Nexo AI o el Historial en un toque. Los accesos se adaptan al tamaño del texto y se ocultan en pestañas privadas.
+- **Nexo AI.** Desde Inicio puedes empezar un borrador sin enviarlo. Con una web abierta, las acciones principales quedan a mano. Si subes para releer el chat, la respuesta en curso respeta tu posición.
+- **PhantomShield.** Consulta el desglose de bloqueos en **Resumen**, ajusta la protección en **Filtros** y revisa la actividad y los permisos en **IA**.
 
 [Registro de cambios completo](CHANGELOG.md)
 
@@ -109,7 +104,7 @@ La v0.40.6 trajo Cefrium 0.23.0, barra inferior que se desliza al desplazar, mej
 </p>
 <p align="center"><sub>Ajustes con los temas OLED y Paper.</sub></p>
 
-### Inicio, Nexo AI y PhantomShield en desarrollo
+### Inicio, Nexo AI y PhantomShield
 
 <p align="center">
   <img src="docs/capturas/inicio.png" alt="Inicio con accesos a Nexo AI e Historial" width="190" />
@@ -118,7 +113,7 @@ La v0.40.6 trajo Cefrium 0.23.0, barra inferior que se desliza al desplazar, mej
   <img src="docs/capturas/phantomshield.png" alt="Resumen de PhantomShield con el desglose de bloqueos" width="190" />
 </p>
 
-Estas capturas de prueba usan datos simulados. Los cambios son posteriores a la versión 0.40.7.
+Las capturas muestran datos de prueba.
 
 - En **Inicio**, abre **Personalizar** para mostrar u ocultar los accesos a Nexo AI e Historial. Las pestañas privadas los ocultan siempre.
 - En **Nexo AI**, elige una sugerencia para empezar un borrador desde Inicio. Con una web abierta, puedes resumirla, traducirla o explorar sus datos.
