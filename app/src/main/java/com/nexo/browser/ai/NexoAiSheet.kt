@@ -663,7 +663,7 @@ object NexoAiSheet {
                     ?.showSoftInput(promptField, 0)
             }
             emptyStateBox.addView(TextView(activity).apply {
-                text = "¿En qué te ayudo?"
+                setText(R.string.nexo_ai_welcome)
                 textSize = 22f
                 letterSpacing = -0.025f
                 typeface = NexoUi.semiBold(activity)

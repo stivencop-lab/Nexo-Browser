@@ -20,6 +20,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.core.graphics.ColorUtils
+import androidx.core.view.isNotEmpty
 import com.nexo.browser.reader.NexoReader
 import com.nexo.browser.reader.OfflineArticleStore
 import com.nexo.browser.workspace.BookmarkStore
@@ -375,16 +376,15 @@ class StartPageView(
                     minimumHeight = dp(56f)
                     gravity = Gravity.CENTER_VERTICAL
                     setPadding(dp(18f), dp(10f), dp(12f), dp(10f))
-                    setCompoundDrawablesRelativeWithIntrinsicBounds(
-                        activity.getDrawable(icon)?.mutate()?.apply { setTint(ink) }, null, null, null
-                    )
+                    setCompoundDrawablesRelativeWithIntrinsicBounds(icon, 0, 0, 0)
+                    compoundDrawableTintList = ColorStateList.valueOf(ink)
                     compoundDrawablePadding = dp(10f)
                     background = ThemeManager.ripple(activity, ThemeManager.rounded(activity, fill, 18f), 18f)
                     isFocusable = true
                     setOnClickListener { onAction(action) }
                 }
                 val lp = if (stack) params() else params(0).apply { weight = 1f }
-                if (tools.childCount > 0) {
+                if (tools.isNotEmpty()) {
                     if (stack) lp.topMargin = dp(10f) else lp.marginStart = dp(10f)
                 }
                 tools.addView(button, lp)
