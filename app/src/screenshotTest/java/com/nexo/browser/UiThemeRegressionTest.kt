@@ -43,6 +43,80 @@ class UiThemeRegressionTest {
         bitmap.recycle()
     }
 
+    private fun views(parent: ViewGroup): Sequence<View> = sequence {
+        for (i in 0 until parent.childCount) {
+            val child = parent.getChildAt(i)
+            yield(child)
+            if (child is ViewGroup) yieldAll(views(child))
+        }
+    }
+
+    @Test fun homeToolsRespectPreferencesPrivateTabsAndLargeText() {
+        RuntimeEnvironment.setFontScale(1.5f)
+        val controller = Robolectric.buildActivity(Activity::class.java).setup()
+        val a = controller.get()
+        val actions = mutableListOf<String>()
+        val page = StartPageView(a, onOpen = {}, onPrivate = {}, onShield = {}, onExtensions = {}, onAction = { actions.add(it) })
+        a.setContentView(page)
+        page.visibility = View.VISIBLE
+        fun tools() = views(page).filterIsInstance<android.widget.TextView>()
+            .filter { it.text == "Nexo AI" || it.text == "Historial" }.toList()
+        page.render(false)
+        measure(page, 360)
+        assertEquals(2, tools().size)
+        tools().forEach {
+            assertTrue(it.height >= NexoUi.dp(a, 48f))
+            assertEquals(0, it.layout.getEllipsisCount(0))
+            it.performClick()
+        }
+        assertEquals(listOf("ai", "history"), actions)
+        capture(page, "home-large-text")
+        page.render(true)
+        assertTrue(tools().isEmpty())
+        StartPageView.saveConfig(a, StartPageView.readConfig(a).copy(showTools = false))
+        page.render(false)
+        assertTrue(tools().isEmpty())
+        controller.pause().stop().destroy()
+    }
+
+    @Test fun aiHomeDraftPreservesUserInputAndNewChatReturnsFromSettings() {
+        val controller = Robolectric.buildActivity(Activity::class.java).setup()
+        val a = controller.get()
+        a.setContentView(FrameLayout(a))
+        val ai = com.nexo.browser.ai.NexoAiController
+        ai.initializeForTest(File(a.cacheDir, "home-draft.json"))
+        // A screenshot suite may already have seeded web tabs in this process.
+        val tab = TabManager.activeTab()
+        val previousUrl = tab?.url
+        try {
+            tab?.url = BrowserPrefs.NEXO_HOME
+            com.nexo.browser.ai.NexoAiSheet.show(a)
+        } finally {
+            if (tab != null && previousUrl != null) tab.url = previousUrl
+        }
+        ShadowLooper.idleMainLooper()
+        val dialog = org.robolectric.shadows.ShadowDialog.getLatestDialog()
+        val root = dialog.window!!.decorView as ViewGroup
+        fun action(label: String) = views(root).firstOrNull { it.isShown && it.contentDescription?.startsWith(label) == true }
+            ?: error("No se encontró la acción $label en Nexo AI")
+        capture(root, "ai-home-drafts")
+        val prompt = views(root).filterIsInstance<android.widget.EditText>().first { it.isShown }
+        action("Redactar.").performClick()
+        assertTrue(prompt.text.startsWith("Ayúdame a redactar"))
+        prompt.setText("Mi borrador")
+        action("Planificar.").performClick()
+        assertEquals("Mi borrador", prompt.text.toString())
+        assertTrue(ai.snapshot().activeConversation?.messages.isNullOrEmpty())
+        action("Configurar Nexo AI.").performClick()
+        ShadowLooper.idleMainLooper()
+        assertFalse(prompt.isShown)
+        action("Nuevo chat de Nexo AI").performClick()
+        ShadowLooper.idleMainLooper()
+        assertTrue(prompt.isShown)
+        dialog.dismiss()
+        controller.pause().stop().destroy()
+    }
+
     @Test fun settingsRespectAllModesAndTwoHundredPercentFont() {
         RuntimeEnvironment.setFontScale(2f)
         val app = RuntimeEnvironment.getApplication()
@@ -215,13 +289,6 @@ class UiThemeRegressionTest {
         TabSwitcher.show(a) {}
         val dialog = org.robolectric.shadows.ShadowDialog.getLatestDialog()
         val root = dialog.window!!.decorView.findViewById<ViewGroup>(android.R.id.content).getChildAt(0) as ViewGroup
-        fun views(parent: ViewGroup): Sequence<View> = sequence {
-            for (i in 0 until parent.childCount) {
-                val child = parent.getChildAt(i)
-                yield(child)
-                if (child is ViewGroup) yieldAll(views(child))
-            }
-        }
         val grid = views(root).filterIsInstance<androidx.recyclerview.widget.RecyclerView>().first()
         val undo = views(root).filterIsInstance<android.widget.TextView>().first { it.text == "Deshacer" }
         val add = views(root).first { it.contentDescription == "Abrir una nueva pestaña" }

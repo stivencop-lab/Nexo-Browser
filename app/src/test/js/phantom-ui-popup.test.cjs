@@ -9,10 +9,10 @@ const source = fs.readFileSync(path.join(root,'popup.js'),'utf8');
 async function harness(initial={},tab={id:10,url:'https://www.example.com/page',incognito:false}) {
   const elements=new Map(),documentEvents={},storageListeners=[];
   for(const m of html.matchAll(/<[^>]*\bid="([^"]+)"[^>]*>/g)) {
-    const listeners={};elements.set(m[1],{listeners,disabled:/\bdisabled\b/.test(m[0]),hidden:/\bhidden\b/.test(m[0]),checked:false,textContent:'',className:'',addEventListener(name,fn){listeners[name]=fn},focus(){}});
+    const listeners={};elements.set(m[1],{listeners,style:{},setAttribute(name,value){this[name]=value},disabled:/\bdisabled\b/.test(m[0]),hidden:/\bhidden\b/.test(m[0]),checked:false,textContent:'',className:'',addEventListener(name,fn){listeners[name]=fn},focus(){}});
   }
   let state={adblockEnabled:true,privacyEnabled:false,disabled_domains:[],...initial},scans=0,writes=0,fail=false;
-  const browser={runtime:{getManifest:()=>({version:'8.3.2'}),openOptionsPage:async()=>{},sendMessage:async m=>m.type==='GET_STATS'?({ok:true,blockedCount:1234,tabBlocked:7,siteDisabled:state.disabled_domains.some(x=>m.host===x||m.host.endsWith('.'+x)),settings:state}):({ok:true})},
+  const browser={runtime:{getManifest:()=>({version:'8.3.2'}),openOptionsPage:async()=>{},sendMessage:async m=>m.type==='GET_STATS'?({ok:true,blockedCount:1234,tabBlocked:7,categories:state.categories,siteDisabled:state.disabled_domains.some(x=>m.host===x||m.host.endsWith('.'+x)),settings:state}):({ok:true})},
     tabs:{query:async()=>[tab],reload:async()=>{},sendMessage:async()=>{scans++;return {ok:true,analyzed:2,hidden:1}}},
     storage:{onChanged:{addListener(fn){storageListeners.push(fn)}},local:{get:async defaults=>({...defaults,...state}),set:async values=>{if(fail)throw Error('storage failed');state={...state,...values};writes++;const changes=Object.fromEntries(Object.keys(values).map(key=>[key,{}]));storageListeners.forEach(fn=>fn(changes,'local'))}}}};
   const context=vm.createContext({URL,browser,document:{getElementById:id=>elements.get(id),addEventListener:(name,fn)=>documentEvents[name]=fn},window:{addEventListener(){}}});
@@ -94,4 +94,46 @@ test('an enabled AI on an unlisted site offers «Usar IA en este sitio», which 
   assert.equal(h.field('allow-ai').hidden,true);assert.equal(h.field('scan-ai').disabled,false);
   const off=await harness({aiConfig:{...aiConfig,enabled:false}});assert.equal(off.field('allow-ai').hidden,true);
   const priv=await harness({aiConfig},{id:10,url:'https://www.example.com/page',incognito:true});assert.equal(priv.field('allow-ai').hidden,true);
+});
+
+test('navigation preserves settings and dismisses destructive confirmation without writes',async()=>{
+  const h=await harness();
+  assert.equal(h.field('panel-filters').hidden,true);
+  await h.fire('view-filters');
+  assert.equal(h.field('view-filters')['aria-pressed'],'true');
+  assert.equal(h.field('panel-overview').hidden,true);
+  assert.equal(h.field('level-balanced')['aria-pressed'],'true');
+  await h.fire('reset-stats');
+  assert.equal(h.field('reset-confirm').hidden,false);
+  await h.fire('view-ai');
+  assert.equal(h.field('reset-confirm').hidden,true);
+  assert.equal(h.field('panel-ai').hidden,false);
+  assert.equal(h.field('view-filters')['aria-pressed'],'false');
+  assert.equal(h.scans,0);
+  assert.equal(h.writes,0);
+});
+test('chart uses only positive category counts of the current site',async()=>{
+  const h=await harness({categories:{ads:3,trackers:1,miners:-1,threats:'bad'}});
+  assert.match(h.field('chart').style.background,/0% 75%.*75% 100%/);
+  assert.equal(h.field('cat-threats-pill').hidden,true);
+  assert.equal(h.field('cat-miners').textContent,'0');
+  const empty=await harness();
+  assert.equal(empty.field('chart').hidden,true);
+});
+test('an inherited AI exclusion cannot be bypassed or reported as an authorization',async()=>{
+  const aiConfig={enabled:true,consent:true,scope:'public',excludedHosts:['example.com']};
+  const h=await harness({aiConfig});
+  assert.equal(h.field('allow-ai').hidden,true);
+  assert.match(h.field('ai-hint').textContent,/example.com/);
+  await h.fire('allow-ai');
+  assert.equal(h.writes,0);
+  assert.equal(h.field('scan-ai').disabled,true);
+});
+test('no fictitious analysis or scan with a missing key, while a keyed backup stays available',async()=>{
+  const aiConfig={enabled:true,consent:true,scope:'public',provider:'groq'};
+  const h=await harness({aiConfig});
+  assert.equal(h.field('scan-ai').disabled,true);
+  const backup=await harness({aiConfig:{...aiConfig,backups:[{provider:'gemini',apiKey:'test'}]}});
+  assert.equal(backup.field('scan-ai').disabled,false);
+  assert.match(backup.field('ai-page').textContent,/Sin análisis/);
 });

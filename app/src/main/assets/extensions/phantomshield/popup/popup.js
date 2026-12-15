@@ -15,6 +15,18 @@ document.addEventListener('DOMContentLoaded', async () => {
     field('message').textContent = text;
     field('message').className = error ? 'message error' : 'message';
   }
+  const views = ['overview', 'filters', 'ai'];
+  for (const selected of views) {
+    field('view-' + selected).addEventListener('click', () => {
+      for (const view of views) {
+        field('view-' + view).setAttribute('aria-pressed', String(view === selected));
+        field('panel-' + view).hidden = view !== selected;
+      }
+      if (selected !== 'filters') field('reset-confirm').hidden = true;
+      if (loaded && !busy) showMessage('');
+    });
+  }
+  field('close-panel').addEventListener('click', () => window.close());
   function controls() {
     const adblockOn = field('adblock-toggle').checked;
     field('adblock-toggle').disabled = !loaded || busy;
@@ -42,11 +54,30 @@ document.addEventListener('DOMContentLoaded', async () => {
     return error;
   }
   const LEVEL_HINTS = {
-    balanced: 'Equilibrado · sin romper sitios',
-    strict: 'Estricto · anti-huellas + beacons',
-    aggressive: 'Máximo · bloquea telemetría agresiva'
+    balanced: 'Prioriza la compatibilidad con los sitios.',
+    strict: 'Refuerza la protección contra el rastreo.',
+    aggressive: 'Puede afectar al funcionamiento de algunos sitios.'
   };
   const CAT_LABELS = { ad: 'Anuncio', tracker: 'Rastreador', popup: 'Popup', miner: 'Minero', threat: 'Amenaza', dnr: 'Regla' };
+  const categories = { ads: 'accent', trackers: 'blue', popups: 'violet', miners: 'amber', threats: 'danger' };
+  function renderCategories(counts) {
+    const segments = [];
+    let total = 0;
+    for (const [key, color] of Object.entries(categories)) {
+      const count = Number(counts && counts[key]);
+      const value = Number.isSafeInteger(count) && count > 0 ? count : 0;
+      field('cat-' + key).textContent = value.toLocaleString('es');
+      if (key === 'threats') field('cat-threats-pill').hidden = !value;
+      if (value) segments.push({ color, start: total, end: total + value });
+      total += value;
+    }
+    const chart = field('chart');
+    field('category-bar').hidden = chart.hidden = !domain || !total;
+    chart.style.background = chart.hidden ? '' : 'conic-gradient(' + segments.map(({ color, start, end }) =>
+      'var(--' + color + ') ' + (100 * start / total) + '% ' + (100 * end / total) + '%'
+    ).join(', ') + ')';
+  }
+  let renderedLog = '';
   function renderActivityLog(entries, allowedDomains) {
     const card = field('activity-card');
     const listEl = field('activity-list');
@@ -55,9 +86,16 @@ document.addEventListener('DOMContentLoaded', async () => {
     card.hidden = !domain || items.length === 0;
     countEl.textContent = items.length + (items.length === 1 ? ' bloqueo' : ' bloqueos');
     if (typeof document.createElement !== 'function' || !listEl || typeof listEl.appendChild !== 'function') return;
-    while (listEl.firstChild) listEl.removeChild(listEl.firstChild);
     const allowedSet = new Set(Array.isArray(allowedDomains) ? allowedDomains : []);
-    for (const item of items.slice(0, 25)) {
+    const rows = items.slice(0, 25);
+    // Keep scroll and keyboard focus when only the counters or AI status change.
+    const signature = JSON.stringify(rows.map(item => item && [
+      item.host, item.type, item.category, allowedSet.has(normalizeHost(item.host))
+    ]));
+    if (signature === renderedLog) return;
+    renderedLog = signature;
+    while (listEl.firstChild) listEl.removeChild(listEl.firstChild);
+    for (const item of rows) {
       if (!item || !item.host) continue;
       const row = document.createElement('div');
       row.className = 'activity-row';
@@ -78,8 +116,10 @@ document.addEventListener('DOMContentLoaded', async () => {
       const cleanHost = normalizeHost(item.host);
       const isAllowed = allowedSet.has(cleanHost);
       btn.textContent = isAllowed ? 'Bloq.' : 'Permitir';
+      btn.setAttribute('aria-label', (isAllowed ? 'Volver a bloquear ' : 'Permitir ') + cleanHost);
       btn.addEventListener('click', () => mutate(async () => {
-        await browser.runtime.sendMessage({ type: isAllowed ? 'UNALLOW_DOMAIN' : 'ALLOW_DOMAIN', domain: cleanHost });
+        const result = await browser.runtime.sendMessage({ type: isAllowed ? 'UNALLOW_DOMAIN' : 'ALLOW_DOMAIN', domain: cleanHost });
+        if (!result || !result.ok) throw userError('No se pudo cambiar la excepción para ' + cleanHost + '.');
         showMessage((isAllowed ? 'Bloqueo restaurado para ' : 'Permitido ') + cleanHost + '. Recarga para aplicar.');
       }));
       row.appendChild(btn);
@@ -103,9 +143,11 @@ document.addEventListener('DOMContentLoaded', async () => {
     field('cryptominer-toggle').checked = stats.settings.cryptominerEnabled !== false;
     field('anti-block-toggle').checked = stats.settings.antiBlockEnabled === true;
     const level = ['balanced', 'strict', 'aggressive'].includes(stats.settings.protectionLevel) ? stats.settings.protectionLevel : 'balanced';
-    field('level-balanced').className = 'level-btn' + (level === 'balanced' ? ' active' : '');
-    field('level-strict').className = 'level-btn' + (level === 'strict' ? ' active' : '');
-    field('level-aggressive').className = 'level-btn' + (level === 'aggressive' ? ' active' : '');
+    for (const key of Object.keys(LEVEL_HINTS)) {
+      const button = field('level-' + key);
+      button.className = 'level-btn' + (level === key ? ' active' : '');
+      button.setAttribute('aria-pressed', String(level === key));
+    }
     field('level-hint').textContent = LEVEL_HINTS[level] || LEVEL_HINTS.balanced;
     field('site-toggle').checked = globalOn && siteOn;
     field('site-control').hidden = !domain;
@@ -120,18 +162,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       : siteOn ? 'Protección activa en este sitio.' : 'Protección pausada en este sitio.';
     field('site-blocks').textContent = domain ? Number(stats.tabBlocked || 0).toLocaleString('es') : '—';
     field('total-blocks').textContent = Number(stats.blockedCount || 0).toLocaleString('es');
-    const cats = stats.categories && typeof stats.categories === 'object' ? stats.categories : null;
-    const catTotal = cats ? (Number(cats.ads) || 0) + (Number(cats.trackers) || 0) + (Number(cats.popups) || 0) + (Number(cats.miners) || 0) + (Number(cats.threats) || 0) : 0;
-    field('category-bar').hidden = !domain || catTotal === 0;
-    if (cats) {
-      field('cat-ads').textContent = String(Number(cats.ads) || 0);
-      field('cat-trackers').textContent = String(Number(cats.trackers) || 0);
-      field('cat-popups').textContent = String(Number(cats.popups) || 0);
-      field('cat-miners').textContent = String(Number(cats.miners) || 0);
-      const threats = Number(cats.threats) || 0;
-      field('cat-threats').textContent = String(threats);
-      field('cat-threats-pill').hidden = threats === 0;
-    }
+    renderCategories(stats.categories);
     const zaps = Number(stats.userZaps) || 0;
     field('tools-card').hidden = !domain;
     field('clear-zaps').hidden = zaps <= 0;
@@ -157,17 +188,26 @@ document.addEventListener('DOMContentLoaded', async () => {
       })();
     const config = stored.aiConfig && typeof stored.aiConfig === 'object' ? stored.aiConfig : {};
     const authorized = globalThis.PhantomAIConfig.hostAllowed(config, host);
-    scanAvailable = Boolean(domain && globalOn && siteOn && config.enabled === true && config.consent === true && authorized && !(currentTab && currentTab.incognito));
-    field('exclude-ai').hidden = !config.enabled || !authorized || !domain;
-    // IA activa pero este sitio no está en la lista: autorizarlo con un toque.
-    field('allow-ai').hidden = !config.enabled || authorized || !host || !globalThis.PhantomAIConfig.publicHost(host) ||
-      Boolean(currentTab && currentTab.incognito);
+    const publicSite = globalThis.PhantomAIConfig.publicHost(host);
+    const privateTab = Boolean(currentTab && currentTab.incognito);
+    const inheritedAI = (config.excludedHosts || []).find(parent => parent !== host && excludedBy(host, parent));
+    const hasBackup = Array.isArray(config.backups) && config.backups.some(backup =>
+      backup && (backup.apiKey || backup.provider === 'custom')
+    );
+    const needsKey = Boolean(config.enabled && !config.apiKey && config.provider && config.provider !== 'custom' && !hasBackup);
+    const canManage = config.enabled === true && config.consent === true && publicSite && !privateTab;
+    scanAvailable = canManage && authorized && globalOn && siteOn && !needsKey;
+    field('exclude-ai').hidden = !canManage || !authorized;
+    field('allow-ai').hidden = !canManage || authorized || Boolean(inheritedAI);
     field('disable-ai').hidden = !config.enabled;
-    field('ai-hint').textContent = !config.enabled ? 'IA apagada. El bloqueo local sigue activo.'
-      : currentTab && currentTab.incognito ? 'Sin IA en pestañas privadas.'
-      : !authorized ? 'Sitio no autorizado para IA: pulsa «Usar IA en este sitio».'
+    field('ai-hint').textContent = privateTab ? 'Sin IA en pestañas privadas.'
+      : !config.enabled ? 'La IA es opcional. Actívala en IA y memoria.'
+      : !config.consent ? 'Revisa el consentimiento en IA y memoria.'
+      : !publicSite ? 'El análisis solo está disponible en sitios web públicos.'
+      : inheritedAI ? 'IA excluida por la regla de ' + inheritedAI + '. Revisa IA y memoria.'
+      : !authorized ? 'Este sitio aún no tiene permiso para usar IA.'
       : !globalOn || !siteOn ? 'Activa la protección del sitio para analizarlo.'
-      : config.detail === 'rich' ? '' : 'Consejo: el análisis detallado detecta más anuncios.';
+      : '';
     field('ai-hint').hidden = !field('ai-hint').textContent;
     field('ai-mode').textContent = !config.enabled ? 'Apagada' : config.scope === 'public' ? 'Automática' : 'Sitios elegidos';
     // Resultado real de la última llamada: así se sabe si la IA funciona o por qué no.
@@ -188,7 +228,6 @@ document.addEventListener('DOMContentLoaded', async () => {
     // Lo que la IA hizo en ESTA página: prueba visible de que trabaja.
     const page = stats.tabAi && typeof stats.tabAi === 'object' ? stats.tabAi : null;
     const pageNumber = key => page && Number.isSafeInteger(page[key]) && page[key] >= 0 ? page[key] : 0;
-    const needsKey = Boolean(config.enabled && !config.apiKey && config.provider && config.provider !== 'custom');
     let pageText = '';
     const sourceNames = { local: 'locales', model: 'del modelo', memory: 'de memoria', cache: 'de caché' };
     const sources = Object.keys(sourceNames).filter(key => pageNumber(key)).map(key => pageNumber(key) + ' ' + sourceNames[key]).join(' · ');
@@ -201,12 +240,13 @@ document.addEventListener('DOMContentLoaded', async () => {
       pageText = 'Esta página: nada sospechoso por ahora.';
     } else if (scanAvailable && page && ['busy', 'budget', 'cooldown'].includes(page.code)) {
       pageText = 'Esta página: en espera por el límite de solicitudes.';
-    } else if (scanAvailable) {
-      pageText = 'Esta página: analizando…';
+    } else if (scanAvailable && (!page || page.code !== 'limit')) {
+      pageText = 'Sin análisis registrado en esta página.';
     }
     if(scanAvailable && page && pageNumber('analyzed') && ['busy','budget','cooldown'].includes(page.code))pageText+=' El resto, en espera.';
-    if(scanAvailable && page && page.code==='limit')pageText+=' Límite de análisis alcanzado.';
+    if (scanAvailable && page && page.code === 'limit') pageText += ' Límite de análisis alcanzado.';
     if(page && page.memoryError)pageText+=' Error de memoria.';
+    pageText = pageText.trim();
     field('ai-page').hidden = !pageText;
     field('ai-page').textContent = pageText;
     field('ai-page').className = 'ai-page' + (needsKey ? ' bad' : page && pageNumber('hidden') ? ' good' : '');
@@ -239,7 +279,6 @@ document.addEventListener('DOMContentLoaded', async () => {
       if (url.protocol === 'http:' || url.protocol === 'https:') { host = url.hostname.toLowerCase(); domain = normalizeHost(host); }
     }
   } catch (_) { showMessage('No se pudo leer la pestaña. Abre el panel de nuevo desde una web.', true); }
-  field('close-panel').addEventListener('click', () => window.close());
   for (const [id, level, label] of [
     ['level-balanced', 'balanced', 'Estándar'],
     ['level-strict', 'strict', 'Estricto'],
@@ -258,25 +297,28 @@ document.addEventListener('DOMContentLoaded', async () => {
   }));
   field('clear-zaps').addEventListener('click', () => mutate(async () => {
     if (!domain) return;
-    await browser.runtime.sendMessage({ type: 'CLEAR_SITE_ZAPS', host: domain });
+    const result = await browser.runtime.sendMessage({ type: 'CLEAR_SITE_ZAPS', host: domain });
+    if (!result || !result.ok) throw userError('No se pudieron restaurar los elementos.');
     showMessage('Elementos ocultados manualmente restaurados en ' + domain + '.');
   }));
   field('configure-ai').addEventListener('click', () => {
     browser.runtime.openOptionsPage().catch(() => showMessage('No se pudieron abrir los ajustes de IA.', true));
   });
   field('allow-ai').addEventListener('click', () => mutate(async () => {
-    if (!host || !globalThis.PhantomAIConfig.publicHost(host)) return;
+    if (!host || field('allow-ai').hidden) return;
     const stored = await browser.storage.local.get({ aiConfig: {} });
     const current = stored.aiConfig || {};
+    if (current.enabled !== true || current.consent !== true) throw userError('Revisa el consentimiento en IA y memoria.');
     const config = globalThis.PhantomAIConfig.validate(Object.assign({}, current, {
       allowedHosts: [...new Set([...(current.allowedHosts || []), host])],
       excludedHosts: (current.excludedHosts || []).filter(value => value !== host)
     }));
+    if (!globalThis.PhantomAIConfig.hostAllowed(config, host)) throw userError('Revisa las exclusiones en IA y memoria.');
     await browser.storage.local.set({ aiConfig: config });
     showMessage('IA autorizada en ' + host + '. Recarga la página o pulsa «Analizar página».');
   }));
   field('exclude-ai').addEventListener('click', () => mutate(async () => {
-    if (!host) return;
+    if (!host || field('exclude-ai').hidden) return;
     const stored = await browser.storage.local.get({ aiConfig: {} });
     const config = globalThis.PhantomAIConfig.validate(Object.assign({}, stored.aiConfig, {
       excludedHosts: [...new Set([...(stored.aiConfig.excludedHosts || []), host])]

@@ -46,7 +46,8 @@ class StartPageView(
         val showWorkspaces: Boolean = true,
         val showRecentGroups: Boolean = true,
         val showOfflineReader: Boolean = true,
-        val showPrivacyCard: Boolean = true
+        val showPrivacyCard: Boolean = true,
+        val showTools: Boolean = true
     )
 
     companion object {
@@ -61,7 +62,8 @@ class StartPageView(
                 showWorkspaces = sp.getBoolean("cfg_workspaces", true),
                 showRecentGroups = sp.getBoolean("cfg_recent_groups", true),
                 showOfflineReader = sp.getBoolean("cfg_offline_reader", true),
-                showPrivacyCard = sp.getBoolean("cfg_privacy_card", true)
+                showPrivacyCard = sp.getBoolean("cfg_privacy_card", true),
+                showTools = sp.getBoolean("cfg_tools", true)
             )
         }
 
@@ -73,6 +75,7 @@ class StartPageView(
                 .putBoolean("cfg_recent_groups", config.showRecentGroups)
                 .putBoolean("cfg_offline_reader", config.showOfflineReader)
                 .putBoolean("cfg_privacy_card", config.showPrivacyCard)
+                .putBoolean("cfg_tools", config.showTools)
                 .apply()
         }
 
@@ -251,7 +254,9 @@ class StartPageView(
         renderedShieldToken = shieldToken()
         val p = ThemeManager.palette(activity)
         val cfg = readConfig(activity)
-        val washTint = ColorUtils.setAlphaComponent(if (p.isMonochrome) p.text else p.accentSwatch, if (p.isDark) 13 else 10)
+        val washTint = ColorUtils.setAlphaComponent(
+            if (p.isMonochrome) p.text else p.accentSwatch, if (p.isMonochrome) 14 else 32
+        )
         background = AmbientWash(p.background, washTint)
         content.removeAllViews()
         applyContentPadding()
@@ -277,19 +282,20 @@ class StartPageView(
             hour < 20 -> "Buenas tardes"
             else -> "Buenas noches"
         }
-        content.addView(View(activity).apply {
+        val welcome = LinearLayout(activity).apply { gravity = Gravity.CENTER_VERTICAL }
+        welcome.addView(View(activity).apply {
             background = if (isPrivate) android.graphics.drawable.LayerDrawable(arrayOf(
                 ThemeManager.rounded(activity, p.surfaceContainerHigh, 10f),
                 activity.getDrawable(R.drawable.ic_menu_private)!!.mutate().apply { setTint(p.text) }
             )).apply { setLayerInset(1, dp(8f), dp(8f), dp(8f), dp(8f)) }
             else NexoMonogramDrawable(activity, p.text, p.background)
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-        }, params(dp(36f), dp(36f)).apply { topMargin = dp(44f) })
-        content.addView(text(if (isPrivate) "Navegación privada" else greeting, 30f, p.text, semiBold = true).apply {
+        }, params(dp(38f), dp(38f)).apply { marginEnd = dp(14f) })
+        welcome.addView(text(if (isPrivate) "Navegación privada" else greeting, 27f, p.text, semiBold = true).apply {
             letterSpacing = -0.025f
             isAccessibilityHeading = true
-            setPadding(0, dp(14f), 0, 0)
-        }, params())
+        }, params(0).apply { weight = 1f })
+        content.addView(welcome, params().apply { topMargin = dp(32f) })
 
         if (isPrivate) renderPrivateBody(p) else renderStandardBody(p, cfg)
     }
@@ -311,7 +317,7 @@ class StartPageView(
             setPadding(dp(12f), 0, dp(14f), 0)
             isClickable = true
             isFocusable = true
-            contentDescription = if (count != null) "PhantomShield: $count rastreadores bloqueados" else "PhantomShield: $label"
+            contentDescription = if (count != null) "PhantomShield: $count bloqueos" else "PhantomShield: $label"
             setOnClickListener { onShield() }
             addView(ImageView(activity).apply {
                 setImageResource(R.drawable.ic_menu_shield)
@@ -358,6 +364,36 @@ class StartPageView(
     }
 
     private fun renderStandardBody(p: BrowserPalette, cfg: StartPageConfig) {
+        if (cfg.showTools) {
+            val stack = resources.configuration.fontScale > 1.25f || resources.configuration.screenWidthDp < 340
+            val tools = LinearLayout(activity).apply {
+                orientation = if (stack) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
+                isBaselineAligned = false
+            }
+            fun shortcut(label: String, action: String, icon: Int, fill: Int, ink: Int) {
+                val button = text(label, 15f, ink, semiBold = true).apply {
+                    minimumHeight = dp(56f)
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(dp(18f), dp(10f), dp(12f), dp(10f))
+                    setCompoundDrawablesRelativeWithIntrinsicBounds(
+                        activity.getDrawable(icon)?.mutate()?.apply { setTint(ink) }, null, null, null
+                    )
+                    compoundDrawablePadding = dp(10f)
+                    background = ThemeManager.ripple(activity, ThemeManager.rounded(activity, fill, 18f), 18f)
+                    isFocusable = true
+                    setOnClickListener { onAction(action) }
+                }
+                val lp = if (stack) params() else params(0).apply { weight = 1f }
+                if (tools.childCount > 0) {
+                    if (stack) lp.topMargin = dp(10f) else lp.marginStart = dp(10f)
+                }
+                tools.addView(button, lp)
+            }
+            shortcut("Nexo AI", "ai", R.drawable.ic_nexo_aperture, p.accent, p.onAccent)
+            shortcut("Historial", "history", R.drawable.ic_menu_history, p.surfaceContainerHigh, p.text)
+            content.addView(tools, params().apply { topMargin = dp(24f) })
+        }
+
         // 3. Cuadrícula 4×2 de sitios fijados: squircles tonales sin borde (r:20, 52×52).
         if (cfg.showQuickAccess) {
             val hidden = prefs.getStringSet("hidden", emptySet()).orEmpty()
@@ -374,7 +410,8 @@ class StartPageView(
                 group.forEach { row.addView(tile(it), params(0).apply { weight = 1f }) }
                 gridBox.addView(row, params())
             }
-            content.addView(gridBox, params().apply { topMargin = dp(36f) })
+            content.addView(sectionHeading("Accesos rápidos", null) {}, params().apply { topMargin = dp(28f) })
+            content.addView(gridBox, params().apply { topMargin = dp(12f) })
         }
 
         // Inicio no minimalista: favoritos y lectura sin conexión en tarjetas limpias.
@@ -539,6 +576,10 @@ class StartPageView(
             render(renderedPrivate)
         })
         togglesCard.addView(NexoUi.divider(activity, 0f))
+        togglesCard.addView(NexoUi.switchRow(activity, "Accesos a Nexo AI e Historial", null, cfg.showTools) {
+            update(cfg.copy(showTools = it))
+        })
+        togglesCard.addView(NexoUi.divider(activity, 0f))
         togglesCard.addView(NexoUi.switchRow(activity, "Sitios fijados", null, cfg.showQuickAccess) {
             update(cfg.copy(showQuickAccess = it))
         })
@@ -625,7 +666,11 @@ class StartPageView(
             } else {
                 val siteHost = runCatching { android.net.Uri.parse(link.url).host }.getOrNull().orEmpty()
                 square.addView(text(
-                    if (host.contains("wikipedia.org")) "W" else SiteIconStore.letter(siteHost.ifBlank { link.label }),
+                    when {
+                        host.contains("wikipedia.org") -> "W"
+                        siteHost == "mail.google.com" -> "G"
+                        else -> SiteIconStore.letter(siteHost.ifBlank { link.label })
+                    },
                     18f, p.text, semiBold = true
                 ).apply {
                     gravity = Gravity.CENTER

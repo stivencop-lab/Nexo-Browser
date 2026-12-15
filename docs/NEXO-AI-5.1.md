@@ -2,6 +2,14 @@
 
 Documento técnico de la evolución **Nexo AI 5.1** implementada sobre la rama `feat/nexo-ai-5.1`.
 
+## Uso del chat
+
+Desde Inicio, las sugerencias **Redactar**, **Traducir**, **Explicar** y **Planificar** preparan texto en el campo de escritura. Puedes cambiarlo antes de pulsar Enviar. Si ya hay un borrador, se conserva. El contexto inicial es **Sin contexto**.
+
+Con una página abierta, las acciones rápidas usan la configuración y el consentimiento de Nexo AI. En pantallas estrechas o con texto ampliado se presentan en una lista de una columna. Si falta configurar el proveedor, el acceso a los ajustes aparece encima de las acciones.
+
+Durante una respuesta puedes desplazarte hacia arriba para releer el hilo. Vuelve al final para seguir la respuesta a medida que llega.
+
 ## 1. Diagnóstico inicial (qué fallaba antes)
 
 En el estado previo en `main`:

@@ -1,5 +1,13 @@
 # PhantomShield integrado en Nexo
 
+## Panel del navegador
+
+- **Resumen** muestra el estado del sitio, los bloqueos de la página y el total acumulado. El gráfico aparece cuando hay categorías con datos. Abre **Actividad reciente** para gestionar las excepciones de red u **Ocultar elemento** para elegir una parte de la página.
+- **Filtros** reúne los tres niveles de protección, los interruptores globales, la actualización de listas y el reinicio de contadores con confirmación.
+- **IA** distingue la actividad de la pestaña, el consumo acumulado y el estado de la última conexión. Abrir el panel no inicia un análisis. Una exclusión del dominio principal también se aplica a los subdominios. Revísala en **IA y memoria** antes de autorizar uno de ellos.
+
+## Historial de integración
+
 Se incorpora el contenido de `phantomshield-8.3.0.zip` aportado por el propietario.
 El ZIP interno del kit es idéntico. SHA-256 del archivo original:
 
