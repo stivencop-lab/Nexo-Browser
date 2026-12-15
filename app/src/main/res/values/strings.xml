@@ -5,6 +5,7 @@
     <string name="app_name">Nexo Browser</string>
     <string name="omnibox_hint">Busca una web o pregunta a Nexo…</string>
     <string name="open_menu">Abrir menú</string>
+    <string name="nexo_ai_welcome">¿En qué te ayudo?</string>
     <string name="nexo_ai_action">Nexo AI: asistente de la página actual</string>
     <string name="open_tabs">Ver pestañas</string>
     <string name="clear_address">Borrar dirección</string>

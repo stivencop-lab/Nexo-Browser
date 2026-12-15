@@ -24,6 +24,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.core.graphics.ColorUtils
+import com.nexo.browser.BrowserPrefs
 import com.nexo.browser.CaptionProtocol
 import com.nexo.browser.NexoSheets
 import com.nexo.browser.NexoUi
@@ -66,34 +67,33 @@ object NexoAiSheet {
 
     private val QUICK_ACTIONS = listOf(
         QuickAction(
+            icon = R.drawable.ic_menu_reader,
+            title = "Resumir página",
+            subtitle = "Ideas principales",
+            prompt = "Resume esta página en viñetas claras con las ideas principales.",
+            logLabel = "resumir"
+        ),
+        QuickAction(
+            icon = R.drawable.ic_menu_translate,
+            title = "Traducir",
+            subtitle = "Al español",
+            prompt = "Traduce el contenido relevante al español conservando el sentido.",
+            logLabel = "traducir_ai"
+        ),
+        QuickAction(
             icon = R.drawable.ic_nexo_aperture,
             title = "Agente autónomo",
-            subtitle = "Navega, busca, controla volumen y actúa por ti",
+            subtitle = "Explora y actúa",
             prompt = "Inspecciona esta página, identifica lo más relevante y dime qué acciones útiles puedes hacer aquí.",
             logLabel = "agente_inicio",
             forceScope = "agent"
         ),
         QuickAction(
-            icon = R.drawable.ic_menu_workspace,
-            title = "Tarea larga",
-            subtitle = "Investigación o flujo paso a paso con hitos (hasta 20 pasos)",
-            prompt = "Planifica y ejecuta paso a paso una investigación completa sobre el tema de esta página: busca fuentes complementarias, registra hitos de progreso con task_checkpoint y entrega un informe claro.",
-            logLabel = "tarea_larga_inicio",
-            forceScope = "long_agent"
-        ),
-        QuickAction(
             icon = R.drawable.ic_ai_benchmark,
             title = "Gráfico y métricas",
-            subtitle = "Visualiza datos clave en gráficos",
+            subtitle = "Visualiza las cifras",
             prompt = "Extrae las cifras, comparativas o datos cuantitativos más relevantes de esta página y muéstralos en un gráfico visual (nexo-chart) y una tarjeta resumen (nexo-card).",
             logLabel = "grafico_ai"
-        ),
-        QuickAction(
-            icon = R.drawable.ic_menu_reader,
-            title = "Resumir página",
-            subtitle = "Ideas clave en viñetas",
-            prompt = "Resume esta página en viñetas claras con las ideas principales.",
-            logLabel = "resumir"
         ),
         QuickAction(
             icon = R.drawable.ic_menu_find,
@@ -102,13 +102,6 @@ object NexoAiSheet {
             prompt = "Explica de forma clara y sencilla el texto seleccionado.",
             logLabel = "explicar_seleccion",
             forceScope = "selection"
-        ),
-        QuickAction(
-            icon = R.drawable.ic_menu_translate,
-            title = "Traducir",
-            subtitle = "Contenido al español",
-            prompt = "Traduce el contenido relevante al español conservando el sentido.",
-            logLabel = "traducir_ai"
         ),
         QuickAction(
             icon = R.drawable.ic_menu_file,
@@ -124,7 +117,23 @@ object NexoAiSheet {
             prompt = "Compara las pestañas abiertas, agrúpalas por tema y sugiere próximos pasos.",
             logLabel = "comparar_pestanas",
             forceScope = "tabs"
+        ),
+        QuickAction(
+            icon = R.drawable.ic_menu_workspace,
+            title = "Tarea larga",
+            subtitle = "Investigación o flujo paso a paso con hitos (hasta 20 pasos)",
+            prompt = "Planifica y ejecuta paso a paso una investigación completa sobre el tema de esta página: busca fuentes complementarias, registra hitos de progreso con task_checkpoint y entrega un informe claro.",
+            logLabel = "tarea_larga_inicio",
+            forceScope = "long_agent"
         )
+    )
+
+    // At Home there is no document to summarize. These are editable drafts, never submissions.
+    private val HOME_DRAFTS = listOf(
+        QuickAction(R.drawable.ic_menu_file, "Redactar", "Un texto o correo", "Ayúdame a redactar ", "redactar"),
+        QuickAction(R.drawable.ic_menu_translate, "Traducir", "Pega un texto", "Traduce al español el siguiente texto: ", "traducir_ai"),
+        QuickAction(R.drawable.ic_menu_find, "Explicar", "Paso a paso", "Explícame paso a paso ", "explicar"),
+        QuickAction(R.drawable.ic_menu_workspace, "Planificar", "Ordena tus ideas", "Crea un plan para ", "planificar")
     )
 
     fun show(
@@ -139,10 +148,13 @@ object NexoAiSheet {
         val dp = { v: Float -> NexoUi.dp(activity, v) }
 
         var activeTab = initialTab
-        var scope = initialScope // "page" | "agent" | "long_agent" | "selection" | "tabs" | "free"
+        val currentUrl = TabManager.activeTab()?.url
+        val atHome = BrowserPrefs.isNexoHome(currentUrl)
+        var scope = if (atHome && initialScope == "page") "free" else initialScope
         var reasoningEffort: String? = null
         var isExpanded = initialExpanded
         var lastRenderedKey = ""
+        var lastConversationId: String? = null
         var lastStructureKey = ""
         var railKey = ""
         var activeStreamingMsgId: String? = null
@@ -155,11 +167,12 @@ object NexoAiSheet {
         lateinit var bodyScroll: ScrollView
         lateinit var sidebarDrawer: NexoAiSidebarDrawer
 
-        val pageHost = runCatching { android.net.Uri.parse(TabManager.activeTab()?.url.orEmpty()).host }
+        val pageHost = runCatching { android.net.Uri.parse(currentUrl.orEmpty()).host }
             .getOrNull()?.trim()?.lowercase(Locale.ROOT).orEmpty()
 
         fun scrollToBottom() {
-            bodyScroll.post { bodyScroll.fullScroll(View.FOCUS_DOWN) }
+            // Scroll without moving keyboard or accessibility focus to the last action.
+            bodyScroll.post { bodyScroll.getChildAt(0)?.let { bodyScroll.scrollTo(0, it.bottom) } }
         }
 
         // ==================== CABECERA COMPACTA + PANEL LATERAL + NUEVO CHAT ====================
@@ -217,10 +230,6 @@ object NexoAiSheet {
             setImageResource(R.drawable.ic_nav_add)
             contentDescription = "Nuevo chat de Nexo AI"
             ThemeManager.styleIconButton(activity, this)
-            setOnClickListener {
-                NexoAiController.newConversation(pageHost)
-                Toastish.show(activity, "Nuevo chat listo.")
-            }
         }
         val expandBtn = ImageButton(activity).apply {
             setImageResource(if (isExpanded) R.drawable.ic_ai_collapse else R.drawable.ic_ai_expand)
@@ -282,18 +291,18 @@ object NexoAiSheet {
 
         // Tarjeta de bienvenida / acciones rápidas (solo cuando el hilo actual está vacío)
         val emptyStateBox = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
-        chatContainer.addView(emptyStateBox)
 
         // Banner contextual compacto si faltan credenciales o consentimiento
         val setupBanner = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16f), dp(14f), dp(16f), dp(14f))
-            background = ThemeManager.rounded(activity, NexoSheets.groupFill(p), NexoUi.Tokens.RADIUS_CARD)
+            background = ThemeManager.rounded(activity, p.surfaceContainerHigh, NexoUi.Tokens.RADIUS_CARD)
             visibility = View.GONE
         }
         chatContainer.addView(setupBanner, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
         ).apply { bottomMargin = dp(10f) })
+
+        chatContainer.addView(emptyStateBox)
 
         // Hilo de mensajes vivo
         val messagesBox = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
@@ -320,7 +329,10 @@ object NexoAiSheet {
             gravity = Gravity.CENTER
             minHeight = dp(48f)
             minWidth = dp(48f)
-            setPadding(dp(12f), 0, dp(10f), 0)
+            maxWidth = dp(126f)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            setPadding(dp(10f), 0, dp(8f), 0)
             background = ThemeManager.ripple(activity, android.graphics.drawable.InsetDrawable(
                 ThemeManager.rounded(activity, if (p.isDark) p.surfaceContainerHighest else p.surfaceContainer, NexoUi.Tokens.RADIUS_PILL), 0, dp(6f), 0, dp(6f)
             ), NexoUi.Tokens.RADIUS_PILL)
@@ -349,8 +361,11 @@ object NexoAiSheet {
         composerRow.addView(sendOrStopBtn, LinearLayout.LayoutParams(dp(48f), dp(48f)))
         footer.addView(composerRow)
 
-        fun updateSendButton(generating: Boolean) {
-            sendOrStopBtn.isEnabled = generating || !NexoAiController.isPreparing(NexoAiController.snapshot().activeConversationId)
+        var showingStop: Boolean? = null
+        fun updateSendButton(generating: Boolean, conversationId: String = NexoAiController.snapshot().activeConversationId) {
+            sendOrStopBtn.isEnabled = generating || !NexoAiController.isPreparing(conversationId)
+            if (showingStop == generating) return
+            showingStop = generating
             if (generating) {
                 sendOrStopBtn.setImageResource(R.drawable.ic_ai_stop)
                 sendOrStopBtn.contentDescription = "Detener generación actual"
@@ -368,18 +383,9 @@ object NexoAiSheet {
             }
         }
 
-        fun refreshHeader() {
-            val s = NexoAiConfig.read(activity)
-            val keyOk = NexoAiConfig.validate(s, NexoAiConfig.apiKey(activity)) == null
-            val hostLabel = pageHost.ifBlank { "Inicio" }
-            val modelLabel = when {
-                !s.enabled -> "Desactivado · toca Ajustes"
-                !keyOk -> "Configura tu clave API"
-                else -> s.effectiveModel().ifBlank { s.provider }
-            }
-            modelPill.text = if (s.enabled && keyOk) hostLabel else "$hostLabel · $modelLabel"
-            modelPill.setTextColor(if (s.enabled && keyOk) p.muted else p.warning.color)
-        }
+        val hostLabel = pageHost.removePrefix("www.").ifBlank { "Inicio" }
+        modelPill.text = hostLabel
+        modelPill.setTextColor(p.muted)
 
         // Selector de contexto inline «Página ▾» / «Agente ▾» / «Tarea larga ▾» (y razonamiento si el modelo lo admite).
         fun renderScopeAndReasoning() {
@@ -407,9 +413,8 @@ object NexoAiSheet {
                 NexoUi.Tokens.RADIUS_PILL
             )
             promptField.hint = when (scope) {
-                "long_agent" -> "Define una tarea larga (hasta 20 pasos con hitos)…"
-                "agent" -> "Pide al agente navegar, subir volumen, cambiar tema o actuar…"
-                else -> "Preguntar o pedir un gráfico…"
+                "long_agent", "agent" -> "Tu tarea…"
+                else -> "Pregunta…"
             }
             scopeButton.setCompoundDrawablesRelativeWithIntrinsicBounds(null, null,
                 activity.getDrawable(R.drawable.ic_chevron_down)?.mutate()?.apply {
@@ -448,7 +453,6 @@ object NexoAiSheet {
                 includeEnableToggle = true,
                 includeLogRow = true,
                 onSaved = {
-                    refreshHeader()
                     refreshBannerAfterSave()
                     renderScopeAndReasoning()
                     benchmarkView.refreshConfig()
@@ -488,23 +492,18 @@ object NexoAiSheet {
             val apiKey = NexoAiConfig.apiKey(activity)
             if (!s.enabled) {
                 Toastish.show(activity, "Activa Nexo AI en Ajustes para enviar consultas.")
-                activeTab = Tab.SETTINGS
-                refreshSettingsForm()
-                renderTabs()
+                onTabPicked(Tab.SETTINGS)
                 return
             }
             val cfgErr = NexoAiConfig.validate(s, apiKey)
             if (cfgErr != null) {
                 Toastish.show(activity, cfgErr)
-                activeTab = Tab.SETTINGS
-                refreshSettingsForm()
-                renderTabs()
+                onTabPicked(Tab.SETTINGS)
                 return
             }
             if (!s.consentAccepted) {
                 showConsentSheet(activity) {
                     NexoAiConfig.setConsentAccepted(activity, true)
-                    refreshHeader()
                     dispatchPrompt(userTask, logLabel, forceScope, clearInput)
                 }
                 return
@@ -641,32 +640,92 @@ object NexoAiSheet {
         }
 
         fun renderEmptyState() {
-            emptyStateBox.removeAllViews()
+            val config = activity.resources.configuration
+            val twoColumns = config.screenWidthDp >= 350 && config.fontScale <= 1.15f
+            val tones = listOf(p.info.color, p.success.color, p.primary.color, p.warning.color)
+            val actions = if (atHome) HOME_DRAFTS else QUICK_ACTIONS
+            fun choose(qa: QuickAction) {
+                if (!atHome) {
+                    dispatchPrompt(qa.prompt, qa.logLabel, qa.forceScope)
+                    return
+                }
+                if (promptField.text.isNullOrBlank()) {
+                    scope = "free"
+                    renderScopeAndReasoning()
+                    sidebarDrawer.render(NexoAiController.snapshot(), activeTab, scope)
+                    promptField.setText(qa.prompt)
+                    promptField.setSelection(qa.prompt.length)
+                } else {
+                    Toastish.show(activity, "Termina tu borrador antes de elegir otra sugerencia.")
+                }
+                promptField.requestFocus()
+                activity.getSystemService(android.view.inputmethod.InputMethodManager::class.java)
+                    ?.showSoftInput(promptField, 0)
+            }
             emptyStateBox.addView(TextView(activity).apply {
-                text = if (pageHost.isBlank()) "¿En qué te ayudo?" else "¿Qué quieres saber de $pageHost?"
-                textSize = 20f
+                setText(R.string.nexo_ai_welcome)
+                textSize = 22f
                 letterSpacing = -0.025f
                 typeface = NexoUi.semiBold(activity)
                 setTextColor(p.text)
                 isAccessibilityHeading = true
-                setPadding(0, dp(4f), 0, dp(14f))
+                setPadding(0, dp(4f), 0, dp(12f))
             })
-            // Lista agrupada: iconos lineales desnudos y divisores inset (sin cuadrados de color).
+
+            fun actionCard(qa: QuickAction, tint: Int): View = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                val fill = ColorUtils.blendARGB(NexoSheets.groupFill(p), tint, if (p.isDark) 0.08f else 0.055f)
+                background = ThemeManager.ripple(activity, ThemeManager.rounded(activity, fill, 18f), 18f)
+                setPadding(dp(14f), dp(12f), dp(12f), dp(12f))
+                contentDescription = "${qa.title}. ${qa.subtitle}"
+                isFocusable = true
+                setOnClickListener { choose(qa) }
+                addView(ImageView(activity).apply {
+                    setImageResource(qa.icon)
+                    imageTintList = ColorStateList.valueOf(tint)
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                }, LinearLayout.LayoutParams(dp(22f), dp(22f)))
+                addView(TextView(activity).apply {
+                    text = qa.title
+                    textSize = 14.5f
+                    typeface = NexoUi.semiBold(activity)
+                    setTextColor(p.text)
+                    setPadding(0, dp(9f), 0, 0)
+                })
+                addView(TextView(activity).apply {
+                    text = qa.subtitle
+                    textSize = 12.5f
+                    typeface = NexoUi.regular(activity)
+                    setTextColor(ColorUtils.blendARGB(p.muted, p.text, 0.28f))
+                    setPadding(0, dp(2f), 0, 0)
+                })
+            }
+
+            // On compact displays or with large type, use full-width rows that grow with the text.
+            val featured = if (twoColumns) 4 else 0
+            actions.take(featured).chunked(2).forEachIndexed { index, pair ->
+                val row = LinearLayout(activity).apply { isBaselineAligned = false }
+                pair.forEachIndexed { column, qa ->
+                    row.addView(actionCard(qa, tones[index * 2 + column]),
+                        LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f).apply {
+                            if (column > 0) marginStart = dp(10f)
+                        })
+                }
+                emptyStateBox.addView(row, LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = dp(10f) })
+            }
+            if (actions.size <= featured) return
             val group = LinearLayout(activity).apply {
                 orientation = LinearLayout.VERTICAL
                 background = ThemeManager.rounded(activity, NexoSheets.groupFill(p), NexoUi.Tokens.RADIUS_CARD)
                 clipToOutline = true
-                com.nexo.browser.NexoGlass.paperShadow(this, p)
             }
-            QUICK_ACTIONS.forEachIndexed { index, qa ->
+            actions.drop(featured).forEachIndexed { index, qa ->
                 if (index > 0) group.addView(NexoUi.insetDivider(activity))
-                group.addView(NexoUi.actionRow(activity, qa.icon, qa.title) {
-                    dispatchPrompt(qa.prompt, qa.logLabel, qa.forceScope)
-                })
+                group.addView(NexoUi.actionRow(activity, qa.icon, qa.title, qa.subtitle) { choose(qa) })
             }
-            emptyStateBox.addView(group, LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(10f) })
+            emptyStateBox.addView(group)
         }
 
         fun renderSetupBanner() {
@@ -678,17 +737,10 @@ object NexoAiSheet {
                 return
             }
             setupBanner.visibility = View.VISIBLE
-            setupBanner.addView(TextView(activity).apply {
-                text = if (!s.enabled) "Nexo AI está desactivado" else "Falta tu proveedor o clave API"
-                textSize = 15f
-                typeface = NexoUi.medium(activity)
-                setTextColor(p.text)
+            val reason = if (!s.enabled) "Desactivado · elige un proveedor" else "Revisa el proveedor y la clave API"
+            setupBanner.addView(NexoUi.actionRow(activity, R.drawable.ic_menu_settings, "Configurar Nexo AI", reason) {
+                onTabPicked(Tab.SETTINGS)
             })
-            setupBanner.addView(NexoUi.button(activity, "Configurar", primary = true) {
-                activeTab = Tab.SETTINGS
-                refreshSettingsForm()
-                renderTabs()
-            }, NexoUi.buttonParams(activity, 12f))
         }
 
         fun renderAgentStepsInto(box: LinearLayout, steps: List<NexoAiModels.AgentStep>, inFlight: Boolean) {
@@ -997,7 +1049,15 @@ object NexoAiSheet {
             if (activity.isFinishing || activity.isDestroyed) return
 
             val conv = snap.activeConversation
-            headerTitle.text = if (conv != null && conv.messages.isNotEmpty()) conv.title else "Nexo AI"
+            val switched = lastConversationId != snap.activeConversationId
+            lastConversationId = snap.activeConversationId
+            val distanceToEnd = rootBody.bottom - bodyScroll.height + bodyScroll.paddingBottom - bodyScroll.scrollY
+            val followResponse = switched || distanceToEnd <= dp(56f)
+            val title = if (conv != null && conv.messages.isNotEmpty()) conv.title else "Nexo AI"
+            if (headerTitle.text != title || titleCol.contentDescription == null) {
+                headerTitle.text = title
+                titleCol.contentDescription = "$title. $hostLabel. Abrir ajustes de Nexo AI"
+            }
             val savedCount = snap.conversations.count { it.messages.isNotEmpty() }
             val nextRailKey = buildString {
                 append(snap.activeConversationId).append('|').append(activeTab).append('|').append(scope)
@@ -1053,7 +1113,7 @@ object NexoAiSheet {
             }
 
             val generating = snap.activeRequestForCurrentConversation != null
-            updateSendButton(generating)
+            updateSendButton(generating, snap.activeConversationId)
 
             val msgs = conv?.messages.orEmpty()
             threadRailWrap.visibility = if (savedCount > 0) View.VISIBLE else View.GONE
@@ -1123,9 +1183,12 @@ object NexoAiSheet {
                 sheetHandle.dismissAnimated()
             }
 
-            if (renderKey != lastRenderedKey && msgs.isNotEmpty()) {
+            if (renderKey != lastRenderedKey) {
                 lastRenderedKey = renderKey
-                if (activeTab == Tab.CHAT) scrollToBottom()
+                if (activeTab == Tab.CHAT) {
+                    if (msgs.isEmpty()) bodyScroll.scrollTo(0, 0)
+                    else if (followResponse) scrollToBottom()
+                }
             }
         }
 
@@ -1153,11 +1216,13 @@ object NexoAiSheet {
             } else false
         }
 
-        titleCol.setOnClickListener {
-            activeTab = Tab.SETTINGS
-            refreshSettingsForm()
-            renderTabs()
+        fun startNewChat() {
+            NexoAiController.newConversation(pageHost)
+            onTabPicked(Tab.CHAT)
+            bodyScroll.scrollTo(0, 0)
         }
+        titleCol.setOnClickListener { onTabPicked(Tab.SETTINGS) }
+        newChatBtn.setOnClickListener { startNewChat() }
 
         fun applyExpandedState(expanded: Boolean, animated: Boolean) {
             isExpanded = expanded
@@ -1171,11 +1236,7 @@ object NexoAiSheet {
 
         sidebarDrawer = NexoAiSidebarDrawer(
             activity = activity,
-            onNewChat = {
-                NexoAiController.newConversation(pageHost)
-                activeTab = Tab.CHAT
-                renderTabs()
-            },
+            onNewChat = { startNewChat() },
             onSelectConversation = { convId ->
                 NexoAiController.selectConversation(convId)
                 activeTab = Tab.CHAT
@@ -1213,7 +1274,6 @@ object NexoAiSheet {
         // Si el usuario reabre el panel manualmente mientras un agente ya corre, no volver a minimizarlo automáticamente.
         autoMinimizedRequestId = NexoAiController.snapshot().activeAgentRequest?.requestId
 
-        refreshHeader()
         renderScopeAndReasoning()
         if (!initialPrompt.isNullOrBlank()) {
             promptField.setText(initialPrompt)
@@ -1221,7 +1281,6 @@ object NexoAiSheet {
         }
         renderSetupBanner()
         refreshBannerAfterSave = { renderSetupBanner() }
-        renderEmptyState()
         if (activeTab == Tab.SETTINGS) refreshSettingsForm()
         renderTabs()
 

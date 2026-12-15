@@ -109,6 +109,21 @@ La v0.40.6 trajo Cefrium 0.23.0, barra inferior que se desliza al desplazar, mej
 </p>
 <p align="center"><sub>Ajustes con los temas OLED y Paper.</sub></p>
 
+### Inicio, Nexo AI y PhantomShield en desarrollo
+
+<p align="center">
+  <img src="docs/capturas/inicio.png" alt="Inicio con accesos a Nexo AI e Historial" width="190" />
+  <img src="docs/capturas/nexo-ai-inicio.png" alt="Borradores de Nexo AI desde Inicio" width="190" />
+  <img src="docs/capturas/nexo-ai-pagina.png" alt="Acciones de Nexo AI con una web abierta" width="190" />
+  <img src="docs/capturas/phantomshield.png" alt="Resumen de PhantomShield con el desglose de bloqueos" width="190" />
+</p>
+
+Estas capturas de prueba usan datos simulados. Los cambios son posteriores a la versión 0.40.7.
+
+- En **Inicio**, abre **Personalizar** para mostrar u ocultar los accesos a Nexo AI e Historial. Las pestañas privadas los ocultan siempre.
+- En **Nexo AI**, elige una sugerencia para empezar un borrador desde Inicio. Con una web abierta, puedes resumirla, traducirla o explorar sus datos.
+- En **PhantomShield**, revisa la actividad del sitio en **Resumen**, ajusta el nivel de protección en **Filtros** y comprueba los permisos del análisis opcional en **IA**.
+
 ## Primeros pasos
 
 | Quiero… | Cómo |
