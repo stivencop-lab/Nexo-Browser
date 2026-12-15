@@ -21,6 +21,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import androidx.core.graphics.ColorUtils
 import androidx.core.view.isNotEmpty
+import androidx.core.widget.TextViewCompat
 import com.nexo.browser.reader.NexoReader
 import com.nexo.browser.reader.OfflineArticleStore
 import com.nexo.browser.workspace.BookmarkStore
@@ -377,7 +378,7 @@ class StartPageView(
                     gravity = Gravity.CENTER_VERTICAL
                     setPadding(dp(18f), dp(10f), dp(12f), dp(10f))
                     setCompoundDrawablesRelativeWithIntrinsicBounds(icon, 0, 0, 0)
-                    compoundDrawableTintList = ColorStateList.valueOf(ink)
+                    TextViewCompat.setCompoundDrawableTintList(this, ColorStateList.valueOf(ink))
                     compoundDrawablePadding = dp(10f)
                     background = ThemeManager.ripple(activity, ThemeManager.rounded(activity, fill, 18f), 18f)
                     isFocusable = true
