@@ -104,7 +104,7 @@ dependencies {
     implementation("com.cefrium:cefrium-sdk-core:0.23.0")
     implementation("com.cefrium:cefrium-native-codecs-arm64-v8a:0.23.0")
     implementation("com.cefrium:cefrium-native-codecs-armeabi-v7a:0.23.0")
-    implementation("androidx.core:core:1.19.1")
+    implementation("androidx.core:core:1.20.0")
     implementation("androidx.documentfile:documentfile:1.1.0")
     // Selector de pestañas: tarjetas recicladas y deslizar para cerrar.
     implementation("androidx.recyclerview:recyclerview:1.4.0")
